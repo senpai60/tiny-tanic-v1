@@ -54,7 +54,7 @@ export default function PhaseSwitcher() {
     <div
       style={{
         position: "fixed",
-        top: 18,
+        top: 96,
         right: 18,
         zIndex: 40,
         display: "flex",

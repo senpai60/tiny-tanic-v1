@@ -1,5 +1,6 @@
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
+import { audioManager } from "../audio/AudioManager";
 import { boatPhysics, playerState, resetBoatInput } from "../store/boatInput";
 import {
   carPhysics,
@@ -84,6 +85,7 @@ function applyRoomBoatState(boatState: RoomBoatState): void {
       typeof boatState.chickenReady === "boolean"
         ? boatState.chickenReady
         : boat.chickenReady,
+    radio: boatState.radio ?? boat.radio,
     boatBlueprint: boatState.boatBlueprint ?? boat.boatBlueprint,
     woodColor: boatState.woodColor,
     boatName: boatState.boatName,
@@ -98,6 +100,11 @@ function applyRoomBoatState(boatState: RoomBoatState): void {
       lantern: boatState.lightOn,
     },
   });
+
+  // Sync radio playback immediately when another player plays/pauses/skips
+  if (boatState.radio) {
+    audioManager.syncRadio(boatState.radio.isPlaying, boatState.radio.trackIndex);
+  }
 
   // Safety: if another player legitimately holds the helm, return local player to ROAMING
   if (

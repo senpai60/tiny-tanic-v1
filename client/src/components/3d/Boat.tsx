@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Float } from "@react-three/drei";
 import * as THREE from "three";
+import { audioManager } from "../../audio/AudioManager";
 import { FLOOR_Y } from "../../config/boatBlueprint";
 import { getChunksForRoute } from "../../config/chunksConfig";
 import {
@@ -414,6 +415,7 @@ export default function Boat() {
           isCooking: false,
         });
       }
+      audioManager.playCookDone();
       showActivityToast("Chicken Ready! Press [F] to Eat 🍗", 4200);
     }
 

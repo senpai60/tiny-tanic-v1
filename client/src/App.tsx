@@ -1,4 +1,5 @@
 import Scene from "./components/3d/Scene";
+import AudioWidget from "./components/ui/AudioWidget";
 import BuilderToolbar from "./components/ui/BuilderToolbar";
 import ChatDrawer from "./components/ui/ChatDrawer";
 import DriveHUD from "./components/ui/DriveHUD";
@@ -17,6 +18,7 @@ export default function App() {
       <HubHUD />
       <DriveHUD />
       <BuilderToolbar />
+      <AudioWidget />
       <ChatDrawer />
       <LobbyOverlay />
       <PhaseFade />

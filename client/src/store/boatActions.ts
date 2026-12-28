@@ -1,3 +1,4 @@
+import { audioManager } from "../audio/AudioManager";
 import { findClimbableTiles, findHelmTile } from "../config/boatBlueprint";
 import { emitStatePatch } from "../network/socketClient";
 import { playerState, resetBoatInput } from "./boatInput";
@@ -77,6 +78,7 @@ export function executeVoyageInteract(): void {
     store.setField("collectedDropIds", nextCollected);
     store.setField("nearDrop", null);
     emitStatePatch({ inventory: nextInv, collectedDropIds: nextCollected });
+    audioManager.playCollect();
     showActivityToast(`Collected ${drop.label}!`);
     return;
   }

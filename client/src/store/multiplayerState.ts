@@ -49,6 +49,7 @@ export interface RoomBoatState {
   isAnchored?: boolean;
   cookingStartedAt?: number | null;
   chickenReady?: boolean;
+  radio?: { isPlaying: boolean; trackIndex: number };
   woodColor: string;
   boatName: string;
   timeOfDay: TimeOfDay;

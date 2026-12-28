@@ -42,6 +42,11 @@ export interface BoatProps {
   bed: boolean;
 }
 
+export interface RadioState {
+  isPlaying: boolean;
+  trackIndex: number;
+}
+
 export interface BoatState {
   // Phase & world state
   gamePhase: GamePhase;
@@ -73,6 +78,7 @@ export interface BoatState {
   isAnchored: boolean;
   cookingStartedAt: number | null;
   chickenReady: boolean;
+  radio: RadioState;
 
   // Driving / player mode slow state (60fps lives in boatInput.ts)
   playerMode: PlayerMode;
@@ -149,6 +155,7 @@ export const useBoatStore = create<BoatStore>()((set) => ({
   isAnchored: false,
   cookingStartedAt: null,
   chickenReady: false,
+  radio: { isPlaying: false, trackIndex: 0 },
 
   playerMode: "ROAMING",
   isDriving: false,

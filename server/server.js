@@ -47,6 +47,7 @@ const DEFAULT_BOAT_STATE = {
   isAnchored: false,
   cookingStartedAt: null,
   chickenReady: false,
+  radio: { isPlaying: false, trackIndex: 0 },
   woodColor: "#a0522d",
   boatName: "Tiny Tanic",
   timeOfDay: "sunset",
@@ -102,6 +103,7 @@ function cloneDefaultBoatState() {
     ...DEFAULT_BOAT_STATE,
     inventory: [],
     collectedDropIds: [],
+    radio: { isPlaying: false, trackIndex: 0 },
     boatBlueprint: {
       ...DEFAULT_BOAT_BLUEPRINT,
       tiles: Object.fromEntries(
@@ -244,6 +246,13 @@ function sanitizePatch(room, socketId, rawPatch) {
   }
   if (typeof rawPatch.chickenReady === "boolean") {
     clean.chickenReady = rawPatch.chickenReady;
+  }
+  if (rawPatch.radio && typeof rawPatch.radio === "object") {
+    const idx = Number(rawPatch.radio.trackIndex);
+    clean.radio = {
+      isPlaying: Boolean(rawPatch.radio.isPlaying),
+      trackIndex: Number.isInteger(idx) && idx >= 0 && idx < 16 ? idx : 0,
+    };
   }
   if (rawPatch.boatBlueprint && typeof rawPatch.boatBlueprint === "object") {
     const rawBp = rawPatch.boatBlueprint;

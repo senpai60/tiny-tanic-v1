@@ -22,6 +22,7 @@ import type {
   WallConfig,
   WallEdge,
 } from "../../../config/boatBlueprint";
+import { audioManager } from "../../../audio/AudioManager";
 import { emitStatePatch } from "../../../network/socketClient";
 import { useBoatStore } from "../../../store/useBoatStore";
 import { useBuilderToolStore } from "../../../store/builderToolState";
@@ -357,6 +358,7 @@ function WallSpanMesh({
 
     addWindow(newWin);
     setSelectedWindowId(id);
+    audioManager.playPlace();
     emitStatePatch({ boatBlueprint: useBoatStore.getState().boatBlueprint });
   };
 
@@ -417,6 +419,7 @@ function WallSpanMesh({
           if (activeTool === "delete") {
             removeWindow(w.id);
             if (selectedWindowId === w.id) setSelectedWindowId(null);
+            audioManager.playRemove();
             emitStatePatch({ boatBlueprint: useBoatStore.getState().boatBlueprint });
             return;
           }

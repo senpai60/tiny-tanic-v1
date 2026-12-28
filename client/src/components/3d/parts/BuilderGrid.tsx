@@ -11,6 +11,7 @@ import {
   tileKey,
 } from "../../../config/boatBlueprint";
 import type { WallConfig, WallEdge } from "../../../config/boatBlueprint";
+import { audioManager } from "../../../audio/AudioManager";
 import { emitStatePatch } from "../../../network/socketClient";
 import { useBuilderToolStore } from "../../../store/builderToolState";
 import { useBoatStore } from "../../../store/useBoatStore";
@@ -145,6 +146,9 @@ export default function BuilderGrid() {
         }
         break;
     }
+
+    if (activeTool === "delete") audioManager.playRemove();
+    else audioManager.playPlace();
 
     emitStatePatch({ boatBlueprint: useBoatStore.getState().boatBlueprint });
   };
