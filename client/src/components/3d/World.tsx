@@ -46,14 +46,18 @@ interface TimePreset {
   bg: string;
   skyTop: string;
   fog: string;
+  fogDensity: { hub: number; builder: number; river: number };
   ambient: number;
+  hemiSky: string;
+  hemiGround: string;
+  hemiIntensity: number;
   lightPos: [number, number, number];
   lightIntensity: number;
   lightColor: string;
   sunColor: string;
+  sunDiscColor: string;
   envPreset: "park" | "sunset" | "night";
   envIntensity: number;
-  fogRange: { hub: [number, number]; builder: [number, number]; river: [number, number] };
 }
 
 const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
@@ -61,40 +65,52 @@ const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
     bg: "#c7e2f5",
     skyTop: "#4f9fd6",
     fog: "#c7e2f5",
-    ambient: 0.62,
-    lightPos: [28, 36, 18],
-    lightIntensity: 1.65,
+    fogDensity: { hub: 0.0052, builder: 0.008, river: 0.0075 },
+    ambient: 0.55,
+    hemiSky: "#bae6fd",
+    hemiGround: "#5c6b54",
+    hemiIntensity: 0.72,
+    lightPos: [28, 36, -65],
+    lightIntensity: 1.75,
     lightColor: "#fff8e7",
     sunColor: "#fff4d6",
+    sunDiscColor: "#fff9db",
     envPreset: "park",
     envIntensity: 0.65,
-    fogRange: { hub: [58, 198], builder: [18, 68], river: [18, 105] },
   },
   sunset: {
     bg: "#a87e75",
     skyTop: "#283044",
     fog: "#a87e75",
-    ambient: 0.42,
-    lightPos: [32, 16, -24],
-    lightIntensity: 1.9,
-    lightColor: "#ff9f5a",
+    fogDensity: { hub: 0.0056, builder: 0.009, river: 0.0082 },
+    ambient: 0.34,
+    hemiSky: "#64748b", // Cool slate-blue shadow fill
+    hemiGround: "#47372d",
+    hemiIntensity: 0.75,
+    lightPos: [32, 16, -85],
+    lightIntensity: 2.05,
+    lightColor: "#ff9f5a", // Warm golden-amber key sun
     sunColor: "#ffb066",
+    sunDiscColor: "#ffbe73",
     envPreset: "sunset",
-    envIntensity: 0.58,
-    fogRange: { hub: [54, 192], builder: [18, 66], river: [16, 98] },
+    envIntensity: 0.62,
   },
   night: {
     bg: "#091121",
     skyTop: "#03060e",
     fog: "#091121",
-    ambient: 0.24,
-    lightPos: [-20, 28, -16],
-    lightIntensity: 0.55,
-    lightColor: "#93c5fd",
+    fogDensity: { hub: 0.0062, builder: 0.01, river: 0.0092 },
+    ambient: 0.2,
+    hemiSky: "#1e293b", // Deep teal-indigo night fill
+    hemiGround: "#08121e",
+    hemiIntensity: 0.58,
+    lightPos: [-24, 34, -85],
+    lightIntensity: 0.68,
+    lightColor: "#bfdbfe",
     sunColor: "#93c5fd",
+    sunDiscColor: "#e2e8f0",
     envPreset: "night",
-    envIntensity: 0.3,
-    fogRange: { hub: [48, 182], builder: [16, 62], river: [14, 88] },
+    envIntensity: 0.32,
   },
 };
 
@@ -907,10 +923,12 @@ function ReflectiveWater({
   waterColor,
   sunColor,
   sunPosition,
+  texSize,
 }: {
   waterColor: string;
   sunColor: string;
   sunPosition: [number, number, number];
+  texSize: number;
 }) {
   const { scene } = useThree();
   const containerRef = useRef<THREE.Group>(null);
@@ -923,8 +941,8 @@ function ReflectiveWater({
 
     const geo = new THREE.PlaneGeometry(420, 420);
     const w = new Water(geo, {
-      textureWidth: 512,
-      textureHeight: 512,
+      textureWidth: texSize,
+      textureHeight: texSize,
       waterNormals,
       sunDirection: new THREE.Vector3(10, 20, 10).normalize(),
       sunColor: new THREE.Color("#fff4d6"),
@@ -944,7 +962,7 @@ function ReflectiveWater({
       w.geometry.dispose();
       (w.material as THREE.Material).dispose();
     };
-  }, [waterNormals, scene]);
+  }, [waterNormals, scene, texSize]);
 
   useEffect(() => {
     return () => {
@@ -976,23 +994,39 @@ export default function World() {
   const gamePhase = useBoatStore((state) => state.gamePhase);
   const map = useBoatStore((state) => state.map);
   const timeOfDay = useBoatStore((state) => state.timeOfDay);
+  const quality = useBoatStore((state) => state.graphicsQuality);
+  const isRaining = useBoatStore((state) => state.isRaining);
 
   const preset = TIME_PRESETS[timeOfDay];
   const waterColor = WATER_COLORS[map][timeOfDay];
   const isNight = timeOfDay === "night";
-  const [fogNear, fogFar] =
+  const baseDensity =
     gamePhase === "HUB_FOREST"
-      ? preset.fogRange.hub
+      ? preset.fogDensity.hub
       : gamePhase === "BOAT_BUILDER"
-        ? preset.fogRange.builder
-        : preset.fogRange.river;
+        ? preset.fogDensity.builder
+        : preset.fogDensity.river;
+  const fogDensity = isRaining ? baseDensity * 1.38 : baseDensity;
+  const shadowSize = quality === "lite" ? 512 : 1024;
+  const waterTexSize = quality === "lite" ? 256 : 512;
+  const discPos = useMemo<[number, number, number]>(() => {
+    const v = new THREE.Vector3(...preset.lightPos).normalize().multiplyScalar(175);
+    return [v.x, Math.max(12, v.y), v.z];
+  }, [preset.lightPos]);
 
   return (
     <>
       <color attach="background" args={[preset.bg]} />
-      <fog attach="fog" args={[preset.fog, fogNear, fogFar]} />
+      <fogExp2 attach="fog" args={[preset.fog, fogDensity]} />
 
       <SkyDome topColor={preset.skyTop} horizonColor={preset.fog} />
+
+      {/* Subtle glowing Sun / Moon disc catching planar water reflections */}
+      <mesh position={discPos}>
+        <sphereGeometry args={[isNight ? 5.2 : 8.5, 20, 20]} />
+        <meshBasicMaterial color={preset.sunDiscColor} toneMapped={false} fog={false} />
+      </mesh>
+
       {gamePhase !== "HUB_FOREST" && (
         <DistantMountains
           color={
@@ -1011,18 +1045,23 @@ export default function World() {
       </EnvErrorBoundary>
 
       <ambientLight intensity={preset.ambient} />
+      <hemisphereLight
+        color={preset.hemiSky}
+        groundColor={preset.hemiGround}
+        intensity={preset.hemiIntensity}
+      />
       <directionalLight
         position={preset.lightPos}
         intensity={preset.lightIntensity}
         color={preset.lightColor}
         castShadow
-        shadow-mapSize={[1024, 1024]}
+        shadow-mapSize={[shadowSize, shadowSize]}
         shadow-camera-left={-42}
         shadow-camera-right={42}
         shadow-camera-top={42}
         shadow-camera-bottom={-42}
         shadow-camera-near={1}
-        shadow-camera-far={160}
+        shadow-camera-far={180}
         shadow-bias={-0.0005}
         shadow-normalBias={0.04}
       />
@@ -1035,6 +1074,7 @@ export default function World() {
           waterColor={waterColor}
           sunColor={preset.sunColor}
           sunPosition={preset.lightPos}
+          texSize={waterTexSize}
         />
       )}
     </>

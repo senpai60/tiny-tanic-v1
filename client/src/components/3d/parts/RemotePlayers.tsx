@@ -8,11 +8,13 @@ import {
   remotePlayersRef,
 } from "../../../store/multiplayerState";
 import type { PlayerSnapshot } from "../../../store/multiplayerState";
+import { useBoatStore } from "../../../store/useBoatStore";
 import { useMultiplayerStore } from "../../../store/useMultiplayerStore";
 import { damp, dampAngle } from "../../../utils/math";
 import { StylizedCharacterMesh } from "./Character";
 
 function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
+  const photoMode = useBoatStore((state) => state.photoMode);
   const rootRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
   const leftLegRef = useRef<THREE.Group>(null);
@@ -112,52 +114,54 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
       />
 
       {/* Floating name tag + temporary 5s chat speech bubble */}
-      <Html
-        position={[0, 1.76, 0]}
-        center
-        style={{
-          pointerEvents: "none",
-          userSelect: "none",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 6,
-        }}
-      >
-        <div
-          ref={bubbleRef}
+      {!photoMode && (
+        <Html
+          position={[0, 1.76, 0]}
+          center
           style={{
-            display: "none",
-            maxWidth: 180,
-            padding: "6px 10px",
-            borderRadius: 12,
-            background: "rgba(255, 255, 255, 0.94)",
-            color: "#0f172a",
-            fontSize: 12,
-            fontWeight: 500,
-            lineHeight: 1.3,
-            boxShadow: "0 6px 18px rgba(0, 0, 0, 0.25)",
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-word",
-            textAlign: "center",
-          }}
-        />
-        <div
-          style={{
-            padding: "2px 8px",
-            borderRadius: 999,
-            background: "rgba(15, 23, 42, 0.72)",
-            border: `1px solid ${player.color}`,
-            color: "#f8fafc",
-            fontSize: 11,
-            fontWeight: 600,
-            whiteSpace: "nowrap",
-            boxShadow: "0 4px 12px rgba(0, 0, 0, 0.25)",
+            pointerEvents: "none",
+            userSelect: "none",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 6,
           }}
         >
-          {player.name}
-        </div>
-      </Html>
+          <div
+            ref={bubbleRef}
+            style={{
+              display: "none",
+              maxWidth: 180,
+              padding: "6px 10px",
+              borderRadius: 12,
+              background: "rgba(255, 255, 255, 0.94)",
+              color: "#0f172a",
+              fontSize: 12,
+              fontWeight: 500,
+              lineHeight: 1.3,
+              boxShadow: "0 6px 18px rgba(0, 0, 0, 0.25)",
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+              textAlign: "center",
+            }}
+          />
+          <div
+            style={{
+              padding: "2px 8px",
+              borderRadius: 999,
+              background: "rgba(15, 23, 42, 0.72)",
+              border: `1px solid ${player.color}`,
+              color: "#f8fafc",
+              fontSize: 11,
+              fontWeight: 600,
+              whiteSpace: "nowrap",
+              boxShadow: "0 4px 12px rgba(0, 0, 0, 0.25)",
+            }}
+          >
+            {player.name}
+          </div>
+        </Html>
+      )}
     </group>
   );
 }

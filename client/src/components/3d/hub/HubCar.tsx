@@ -88,6 +88,8 @@ function RoofNameplate({
   color: string;
   xOffset: number;
 }) {
+  const photoMode = useBoatStore((state) => state.photoMode);
+  if (photoMode) return null;
   return (
     <Html
       position={[xOffset, 2.18, 0]}
@@ -125,6 +127,7 @@ function CarGLBBody({
   wheelSteerRef: RefObject<number>;
 }) {
   const gltf = useGLTF(CAR_MODEL_PATH, true);
+  const bodyMeshRefs = useRef<(THREE.Mesh | null)[]>([]);
   const wheelPivotRefs = useRef<(THREE.Group | null)[]>([]);
   const wheelMeshRefs = useRef<(THREE.Mesh | null)[]>([]);
 
@@ -146,9 +149,23 @@ function CarGLBBody({
     };
   }, [parts]);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     const spin = wheelSpinRef.current;
     const steer = wheelSteerRef.current;
+    const raining = useBoatStore.getState().isRaining;
+    const alpha = 1 - Math.exp(-3.0 * Math.min(delta, 0.05));
+    const targetRough = raining ? 0.15 : 0.42;
+    const targetEnv = raining ? 1.5 : 0.8;
+
+    for (let i = 0; i < bodyMeshRefs.current.length; i++) {
+      const bm = bodyMeshRefs.current[i];
+      const std = bm?.material as THREE.MeshStandardMaterial | undefined;
+      if (std?.isMeshStandardMaterial) {
+        std.roughness += (targetRough - std.roughness) * alpha;
+        std.envMapIntensity += (targetEnv - std.envMapIntensity) * alpha;
+      }
+    }
+
     for (let i = 0; i < parts.wheels.length; i++) {
       const w = parts.wheels[i];
       const pivot = wheelPivotRefs.current[i];
@@ -165,9 +182,12 @@ function CarGLBBody({
   return (
     <group>
       {/* Normalized car body + glass */}
-      {parts.bodyMeshes.map((bm) => (
+      {parts.bodyMeshes.map((bm, i) => (
         <mesh
           key={bm.key}
+          ref={(el) => {
+            bodyMeshRefs.current[i] = el;
+          }}
           geometry={bm.geometry}
           material={bm.material}
           castShadow={bm.castShadow}

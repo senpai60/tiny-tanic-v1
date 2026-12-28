@@ -47,6 +47,8 @@ export interface RoomBoatState {
   inventory?: InventoryItemId[];
   collectedDropIds?: string[];
   isAnchored?: boolean;
+  isRaining?: boolean;
+  lanternsActive?: boolean;
   cookingStartedAt?: number | null;
   chickenReady?: boolean;
   radio?: { isPlaying: boolean; trackIndex: number };

@@ -16,6 +16,8 @@ export default function AudioWidget() {
   const playerMode = useBoatStore((state) => state.playerMode);
   const radio = useBoatStore((state) => state.radio);
   const showTouchControls = useBoatStore((state) => state.showTouchControls);
+  const graphicsQuality = useBoatStore((state) => state.graphicsQuality);
+  const isRaining = useBoatStore((state) => state.isRaining);
   const setField = useBoatStore((state) => state.setField);
 
   const [muted, setMuted] = useState(audioManager.isMuted());
@@ -154,6 +156,87 @@ export default function AudioWidget() {
             cursor: "pointer",
           }}
         />
+        <button
+          type="button"
+          onClick={() => {
+            const next = !isRaining;
+            setField("isRaining", next);
+            emitStatePatch({ isRaining: next });
+          }}
+          title={isRaining ? "Rain: ON" : "Rain: OFF"}
+          style={{
+            background: isRaining
+              ? "rgba(56, 189, 248, 0.28)"
+              : "transparent",
+            border: "none",
+            borderRadius: 999,
+            padding: "2px 6px",
+            color: isRaining ? "#7dd3fc" : "rgba(203, 213, 225, 0.72)",
+            fontSize: 11,
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          {isRaining ? "RAIN" : "DRY"}
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            setField(
+              "graphicsQuality",
+              graphicsQuality === "high" ? "lite" : "high"
+            )
+          }
+          title="Toggle graphics quality (High / Lite)"
+          style={{
+            background:
+              graphicsQuality === "high"
+                ? "rgba(74, 222, 128, 0.22)"
+                : "rgba(251, 191, 36, 0.22)",
+            border: "none",
+            borderRadius: 999,
+            padding: "2px 6px",
+            color: graphicsQuality === "high" ? "#86efac" : "#fde68a",
+            fontSize: 10,
+            fontWeight: 700,
+            cursor: "pointer",
+            textTransform: "uppercase",
+          }}
+        >
+          {graphicsQuality}
+        </button>
+        <button
+          type="button"
+          onClick={() => setField("photoMode", true)}
+          aria-label="Enter Photo Mode"
+          title="Photo Mode"
+          style={{
+            background: "transparent",
+            border: "none",
+            borderRadius: 999,
+            padding: "2px 5px",
+            color: "#f8fafc",
+            fontSize: 13,
+            cursor: "pointer",
+            display: "inline-flex",
+            alignItems: "center",
+          }}
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+            <circle cx="12" cy="13" r="4" />
+          </svg>
+        </button>
         <button
           type="button"
           onClick={() => setField("showTouchControls", !showTouchControls)}

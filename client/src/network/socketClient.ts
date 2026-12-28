@@ -77,6 +77,14 @@ function applyRoomBoatState(boatState: RoomBoatState): void {
       typeof boatState.isAnchored === "boolean"
         ? boatState.isAnchored
         : boat.isAnchored,
+    isRaining:
+      typeof boatState.isRaining === "boolean"
+        ? boatState.isRaining
+        : boat.isRaining,
+    lanternsActive:
+      typeof boatState.lanternsActive === "boolean"
+        ? boatState.lanternsActive
+        : boat.lanternsActive,
     cookingStartedAt:
       boatState.cookingStartedAt !== undefined
         ? boatState.cookingStartedAt

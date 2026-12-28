@@ -97,6 +97,8 @@ export default function DriveHUD() {
   const autoTurningToast = useBoatStore((state) => state.autoTurningToast);
   const activityToast = useBoatStore((state) => state.activityToast);
   const showTouchControls = useBoatStore((state) => state.showTouchControls);
+  const isRaining = useBoatStore((state) => state.isRaining);
+  const lanternsActive = useBoatStore((state) => state.lanternsActive);
 
   const routeChunks = getChunksForRoute(selectedRoute);
   const currentChunk = routeChunks[currentChunkIndex] ?? routeChunks[0];
@@ -335,6 +337,48 @@ export default function DriveHUD() {
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => {
+            const next = !isRaining;
+            setField("isRaining", next);
+            emitStatePatch({ isRaining: next });
+          }}
+          style={{
+            padding: "4px 10px",
+            borderRadius: 999,
+            border: "none",
+            background: isRaining ? "rgba(14, 165, 233, 0.85)" : "transparent",
+            color: isRaining ? "#fff" : "rgba(203, 213, 225, 0.78)",
+            fontSize: 11,
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          Rain
+        </button>
+        {currentChunkIndex >= 6 && (
+          <button
+            type="button"
+            onClick={() => {
+              const next = !lanternsActive;
+              setField("lanternsActive", next);
+              emitStatePatch({ lanternsActive: next });
+            }}
+            style={{
+              padding: "4px 10px",
+              borderRadius: 999,
+              border: "none",
+              background: lanternsActive ? "rgba(245, 158, 11, 0.85)" : "transparent",
+              color: lanternsActive ? "#fff" : "rgba(253, 230, 138, 0.88)",
+              fontSize: 11,
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            Lanterns
+          </button>
+        )}
       </div>
 
       {/* Top-center contextual [F] prompts & speedometer */}

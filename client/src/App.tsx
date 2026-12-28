@@ -9,22 +9,31 @@ import LobbyOverlay from "./components/ui/LobbyOverlay";
 import MobileControls from "./components/ui/MobileControls";
 import PhaseFade from "./components/ui/PhaseFade";
 import PhaseSwitcher from "./components/ui/PhaseSwitcher";
+import PhotoModeHUD from "./components/ui/PhotoModeHUD";
 import RoomBadge from "./components/ui/RoomBadge";
+import { useBoatStore } from "./store/useBoatStore";
 
 export default function App() {
+  const photoMode = useBoatStore((state) => state.photoMode);
+
   return (
     <main style={{ width: "100vw", height: "100vh", position: "relative" }}>
       <Scene />
-      <RoomBadge />
-      <PhaseSwitcher />
-      <HubHUD />
-      <ForzaMiniMap />
-      <DriveHUD />
-      <BuilderToolbar />
-      <AudioWidget />
-      <MobileControls />
-      <ChatDrawer />
-      <LobbyOverlay />
+      {!photoMode && (
+        <>
+          <RoomBadge />
+          <PhaseSwitcher />
+          <HubHUD />
+          <ForzaMiniMap />
+          <DriveHUD />
+          <BuilderToolbar />
+          <AudioWidget />
+          <MobileControls />
+          <ChatDrawer />
+          <LobbyOverlay />
+        </>
+      )}
+      <PhotoModeHUD />
       <PhaseFade />
     </main>
   );

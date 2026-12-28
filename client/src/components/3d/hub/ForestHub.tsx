@@ -195,7 +195,11 @@ function createRoadRibbonGeometry(width: number, y: number): THREE.BufferGeometr
   return geo;
 }
 
-function WindingRoadMesh() {
+function WindingRoadMesh({
+  roadMatRef,
+}: {
+  roadMatRef: { current: THREE.MeshStandardMaterial | null };
+}) {
   const shoulderGeo = useMemo(
     () => createRoadRibbonGeometry(ROAD_WIDTH + 2.8, 0.018),
     []
@@ -215,7 +219,7 @@ function WindingRoadMesh() {
         <meshStandardMaterial color="#655941" roughness={0.99} />
       </mesh>
       <mesh geometry={roadGeo} receiveShadow>
-        <meshStandardMaterial color="#9c805e" roughness={0.96} />
+        <meshStandardMaterial ref={roadMatRef} color="#9c805e" roughness={0.96} />
       </mesh>
     </group>
   );
@@ -618,6 +622,24 @@ export default function ForestHub() {
   const cabinWood = useWoodPBR(2, 1);
   const pierWood = useWoodPBR(2, 5);
 
+  const groundMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const roadMatRef = useRef<THREE.MeshStandardMaterial>(null);
+
+  useFrame((_, delta) => {
+    const raining = useBoatStore.getState().isRaining;
+    const alpha = 1 - Math.exp(-3.0 * Math.min(delta, 0.05));
+    const targetRough = raining ? 0.2 : 0.95;
+    const targetEnv = raining ? 1.5 : 1.0;
+    if (groundMatRef.current) {
+      groundMatRef.current.roughness += (targetRough - groundMatRef.current.roughness) * alpha;
+      groundMatRef.current.envMapIntensity += (targetEnv - groundMatRef.current.envMapIntensity) * alpha;
+    }
+    if (roadMatRef.current) {
+      roadMatRef.current.roughness += (targetRough - roadMatRef.current.roughness) * alpha;
+      roadMatRef.current.envMapIntensity += (targetEnv - roadMatRef.current.envMapIntensity) * alpha;
+    }
+  });
+
   return (
     <group>
       {/* Vast surrounding coastal ocean around The Forest-style peninsula */}
@@ -630,6 +652,7 @@ export default function ForestHub() {
       <mesh position={[0, -0.5, 10]} receiveShadow>
         <cylinderGeometry args={[430, 445, 1.0, 42]} />
         <meshStandardMaterial
+          ref={groundMatRef}
           color="#a4b89c"
           map={groundPBR.map}
           normalMap={groundPBR.normalMap}
@@ -640,7 +663,7 @@ export default function ForestHub() {
       </mesh>
 
       {/* Grand winding road + Forza Horizon glowing floating chevron guide */}
-      <WindingRoadMesh />
+      <WindingRoadMesh roadMatRef={roadMatRef} />
       <ForzaGuidePath />
 
       {/* Iconic Forest Island landmarks */}

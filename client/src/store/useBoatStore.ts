@@ -11,6 +11,7 @@ import type {
   BoatWindow,
 } from "../config/boatBlueprint";
 import type { InventoryItemId } from "../config/chunksConfig";
+import { IS_MOBILE_GPU } from "../utils/device";
 
 export type WorldMap = "canyon" | "waterfall" | "night_lake";
 export type TimeOfDay = "day" | "sunset" | "night";
@@ -68,15 +69,19 @@ export interface BoatState {
   // Builder UI slow state (0..2 = Floor 1, Floor 2, Floor 3)
   builderFloor: 0 | 1 | 2;
   showTouchControls: boolean;
+  photoMode: boolean;
+  graphicsQuality: "high" | "lite";
 
   // Hub Forest slow UI state
   hubMode: HubMode;
   hubPrompt: HubPrompt;
 
-  // Shared trip inventory & cabin activity state (synced via Socket.io)
+  // Shared trip inventory, weather & cabin activity state (synced via Socket.io)
   inventory: InventoryItemId[];
   collectedDropIds: string[];
   isAnchored: boolean;
+  isRaining: boolean;
+  lanternsActive: boolean;
   cookingStartedAt: number | null;
   chickenReady: boolean;
   radio: RadioState;
@@ -153,12 +158,16 @@ export const useBoatStore = create<BoatStore>()((set) => ({
 
   builderFloor: 0,
   showTouchControls: DETECT_TOUCH,
+  photoMode: false,
+  graphicsQuality: IS_MOBILE_GPU ? "lite" : "high",
   hubMode: "ROAMING",
   hubPrompt: null,
 
   inventory: [],
   collectedDropIds: [],
   isAnchored: false,
+  isRaining: false,
+  lanternsActive: false,
   cookingStartedAt: null,
   chickenReady: false,
   radio: { isPlaying: false, trackIndex: 0 },

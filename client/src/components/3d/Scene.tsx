@@ -12,6 +12,8 @@ import Boat from "./Boat";
 import ForestHub from "./hub/ForestHub";
 import HubCar from "./hub/HubCar";
 import HubPlayer from "./hub/HubPlayer";
+import RainSystem from "./RainSystem";
+import SkyLanterns from "./SkyLanterns";
 import World from "./World";
 
 // Lower, closer water-level helm camera looking slightly upward so towering cliffs feel massive
@@ -22,6 +24,7 @@ const HELM_LOOK_Z = -6.5;
 
 function CameraRig() {
   const gamePhase = useBoatStore((state) => state.gamePhase);
+  const photoMode = useBoatStore((state) => state.photoMode);
   const isDriving = useBoatStore(
     (state) => state.gamePhase === "RIVER_VOYAGE" && state.playerMode === "DRIVING"
   );
@@ -42,7 +45,7 @@ function CameraRig() {
 
     const onDown = (e: PointerEvent) => {
       const store = useBoatStore.getState();
-      if (store.gamePhase !== "HUB_FOREST" || store.hubMode !== "ROAMING") return;
+      if (store.photoMode || store.gamePhase !== "HUB_FOREST" || store.hubMode !== "ROAMING") return;
       dragging = true;
       lastX = e.clientX;
       lastY = e.clientY;
@@ -78,6 +81,18 @@ function CameraRig() {
   }, [gl]);
 
   useEffect(() => {
+    if (photoMode && controlsRef.current) {
+      if (gamePhase === "HUB_FOREST") {
+        const inCar = useBoatStore.getState().hubMode !== "ROAMING";
+        const tx = inCar ? carPhysics.x : hubPlayerState.x;
+        const tz = inCar ? carPhysics.z : hubPlayerState.z;
+        controlsRef.current.target.set(tx, 1.3, tz);
+      } else {
+        controlsRef.current.target.set(0, 1.6, 0);
+      }
+      controlsRef.current.update();
+      return;
+    }
     if (gamePhase !== "HUB_FOREST" && !isDriving && controlsRef.current) {
       swayRef.current = 0;
       const targetY = gamePhase === "BOAT_BUILDER" ? 1.8 : 1.35;
@@ -87,10 +102,11 @@ function CameraRig() {
       }
       controlsRef.current.update();
     }
-  }, [isDriving, gamePhase, camera]);
+  }, [photoMode, isDriving, gamePhase, camera]);
 
   useFrame((_, delta) => {
     const store = useBoatStore.getState();
+    if (store.photoMode) return;
     const dt = Math.min(delta, 0.05);
 
     if (store.gamePhase === "HUB_FOREST") {
@@ -161,16 +177,16 @@ function CameraRig() {
   });
 
   const orbitEnabled =
-    gamePhase !== "HUB_FOREST" && !isDriving && !isDraggingWindow;
+    photoMode || (gamePhase !== "HUB_FOREST" && !isDriving && !isDraggingWindow);
 
   return (
     <OrbitControls
       ref={controlsRef}
       enabled={orbitEnabled}
       target={[0, 1.35, -0.3]}
-      maxPolarAngle={Math.PI / 2 - 0.05}
-      minDistance={3.0}
-      maxDistance={30}
+      maxPolarAngle={Math.PI / 2 - 0.04}
+      minDistance={2.5}
+      maxDistance={40}
     />
   );
 }
@@ -190,17 +206,21 @@ function ActiveSceneContent() {
       ) : (
         <Boat />
       )}
+      <RainSystem />
+      <SkyLanterns />
     </>
   );
 }
 
 export default function Scene() {
+  const quality = useBoatStore((state) => state.graphicsQuality);
   return (
     <Canvas
       shadows
-      dpr={[1, 1.5]}
+      dpr={quality === "lite" ? [1, 1.25] : [1, 1.5]}
       gl={{
         antialias: true,
+        preserveDrawingBuffer: true,
         toneMapping: THREE.ACESFilmicToneMapping,
         toneMappingExposure: 1.05,
       }}

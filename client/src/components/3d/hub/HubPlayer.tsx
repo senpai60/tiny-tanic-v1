@@ -33,6 +33,7 @@ const CAR_INTERACT_RADIUS = 3.8;
 const MOVE_SEND_MS = 50;
 
 function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
+  const photoMode = useBoatStore((state) => state.photoMode);
   const rootRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
   const leftLegRef = useRef<THREE.Group>(null);
@@ -105,46 +106,48 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
         leftArmRef={leftArmRef}
         rightArmRef={rightArmRef}
       />
-      <Html
-        position={[0, 1.78, 0]}
-        center
-        style={{
-          pointerEvents: "none",
-          userSelect: "none",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 4,
-        }}
-      >
-        <div
-          ref={bubbleRef}
+      {!photoMode && (
+        <Html
+          position={[0, 1.78, 0]}
+          center
           style={{
-            display: "none",
-            maxWidth: 180,
-            padding: "5px 9px",
-            borderRadius: 10,
-            background: "rgba(255,255,255,0.94)",
-            color: "#0f172a",
-            fontSize: 11,
-            textAlign: "center",
-          }}
-        />
-        <div
-          style={{
-            padding: "2px 8px",
-            borderRadius: 999,
-            background: "rgba(15, 23, 42, 0.72)",
-            border: `1px solid ${player.color}`,
-            color: "#f8fafc",
-            fontSize: 11,
-            fontWeight: 600,
-            whiteSpace: "nowrap",
+            pointerEvents: "none",
+            userSelect: "none",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 4,
           }}
         >
-          {player.name}
-        </div>
-      </Html>
+          <div
+            ref={bubbleRef}
+            style={{
+              display: "none",
+              maxWidth: 180,
+              padding: "5px 9px",
+              borderRadius: 10,
+              background: "rgba(255,255,255,0.94)",
+              color: "#0f172a",
+              fontSize: 11,
+              textAlign: "center",
+            }}
+          />
+          <div
+            style={{
+              padding: "2px 8px",
+              borderRadius: 999,
+              background: "rgba(15, 23, 42, 0.72)",
+              border: `1px solid ${player.color}`,
+              color: "#f8fafc",
+              fontSize: 11,
+              fontWeight: 600,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {player.name}
+          </div>
+        </Html>
+      )}
     </group>
   );
 }

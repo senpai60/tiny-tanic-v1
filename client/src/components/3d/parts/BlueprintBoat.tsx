@@ -1009,6 +1009,18 @@ export default function BlueprintBoat({
   const setDraggingWindow = useBuilderToolStore((state) => state.setDraggingWindow);
   const woodPBR = useWoodPBR(1, 1);
   const tintedWood = useMemo(() => brightenWoodTint(blueprint.woodColor), [blueprint.woodColor]);
+  const floorMatRef = useRef<THREE.MeshStandardMaterial>(null);
+
+  useFrame((_, delta) => {
+    const mat = floorMatRef.current;
+    if (!mat) return;
+    const raining = useBoatStore.getState().isRaining;
+    const alpha = 1 - Math.exp(-3.2 * Math.min(delta, 0.05));
+    const targetRough = raining ? 0.22 : 0.85;
+    const targetEnv = raining ? 1.5 : 1.0;
+    mat.roughness += (targetRough - mat.roughness) * alpha;
+    mat.envMapIntensity += (targetEnv - mat.envMapIntensity) * alpha;
+  });
 
   // Release window drag safely even if pointer is released outside the wall mesh
   useEffect(() => {
@@ -1120,6 +1132,7 @@ export default function BlueprintBoat({
             <mesh position={[cx, cy - 0.08, cz]} castShadow receiveShadow>
               <boxGeometry args={[TILE_SIZE, 0.16, TILE_SIZE]} />
               <meshStandardMaterial
+                ref={floorMatRef}
                 color={tintedWood}
                 map={woodPBR.map}
                 normalMap={woodPBR.normalMap}

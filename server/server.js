@@ -45,6 +45,8 @@ const DEFAULT_BOAT_STATE = {
   inventory: [],
   collectedDropIds: [],
   isAnchored: false,
+  isRaining: false,
+  lanternsActive: false,
   cookingStartedAt: null,
   chickenReady: false,
   radio: { isPlaying: false, trackIndex: 0 },
@@ -240,6 +242,12 @@ function sanitizePatch(room, socketId, rawPatch) {
   }
   if (typeof rawPatch.isAnchored === "boolean") {
     clean.isAnchored = rawPatch.isAnchored;
+  }
+  if (typeof rawPatch.isRaining === "boolean") {
+    clean.isRaining = rawPatch.isRaining;
+  }
+  if (typeof rawPatch.lanternsActive === "boolean") {
+    clean.lanternsActive = rawPatch.lanternsActive;
   }
   if (rawPatch.cookingStartedAt === null || Number.isFinite(rawPatch.cookingStartedAt)) {
     clean.cookingStartedAt = rawPatch.cookingStartedAt;

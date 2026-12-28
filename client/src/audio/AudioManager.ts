@@ -17,6 +17,7 @@ class AudioManager {
   private masterGain: GainNode | null = null;
   private forestGain: GainNode | null = null;
   private riverGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
   private cricketGain: GainNode | null = null;
   private sizzleGain: GainNode | null = null;
   private engineGain: GainNode | null = null;
@@ -203,6 +204,26 @@ class AudioManager {
     riverSrc.start();
     this.riverGain = riverGain;
 
+    // 2b. Cozy looping rain ambience (filtered pink/white noise + gentle patter LFO)
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = noiseBuf;
+    rainSrc.loop = true;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = "bandpass";
+    rainFilter.frequency.value = 1450;
+    rainFilter.Q.value = 0.5;
+    const rainLfo = ctx.createOscillator();
+    const rainLfoGain = ctx.createGain();
+    rainLfo.frequency.value = 0.42;
+    rainLfoGain.gain.value = 280;
+    rainLfo.connect(rainLfoGain).connect(rainFilter.frequency);
+    rainLfo.start();
+    const rainGain = ctx.createGain();
+    rainGain.gain.value = 0;
+    rainSrc.connect(rainFilter).connect(rainGain).connect(master);
+    rainSrc.start();
+    this.rainGain = rainGain;
+
     // 3. Night crickets bus
     const cricketGain = ctx.createGain();
     cricketGain.gain.value = 0;
@@ -311,7 +332,12 @@ class AudioManager {
 
     this.forestGain?.gain.setTargetAtTime(targetForest, now, 0.35);
     this.riverGain?.gain.setTargetAtTime(targetRiver, now, 0.35);
-    this.cricketGain?.gain.setTargetAtTime(targetCricket, now, 0.45);
+    this.rainGain?.gain.setTargetAtTime(store.isRaining ? 0.22 : 0, now, 0.5);
+    this.cricketGain?.gain.setTargetAtTime(
+      store.isRaining ? targetCricket * 0.25 : targetCricket,
+      now,
+      0.45
+    );
     this.sizzleGain?.gain.setTargetAtTime(cookingNow ? 0.085 : 0, now, 0.18);
 
     // Reactive car engine hum (HUB_FOREST while seated in car)
