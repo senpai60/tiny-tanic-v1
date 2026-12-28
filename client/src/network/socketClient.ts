@@ -46,6 +46,10 @@ function applyRoomBoatState(boatState: RoomBoatState): void {
     boatName: boatState.boatName,
     timeOfDay: boatState.timeOfDay,
     isCooking: boatState.isCooking,
+    currentChunkIndex:
+      typeof boatState.currentChunkIndex === "number"
+        ? boatState.currentChunkIndex
+        : boat.currentChunkIndex,
     props: {
       ...boat.props,
       lantern: boatState.lightOn,

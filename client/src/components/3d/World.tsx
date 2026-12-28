@@ -2,6 +2,14 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { Sky, Stars } from "@react-three/drei";
+import { CHUNKS_CONFIG } from "../../config/chunksConfig";
+import type {
+  ChunkDock,
+  ChunkRock,
+  ChunkTree,
+  ChunkWaterfall,
+  RiverChunkConfig,
+} from "../../config/chunksConfig";
 import { boatPhysics } from "../../store/boatInput";
 import { useBoatStore } from "../../store/useBoatStore";
 import type { TimeOfDay, WorldMap } from "../../store/useBoatStore";
@@ -167,190 +175,221 @@ function PineTree({ position, scale = 1, rotationY = 0 }: TreeSpec) {
   );
 }
 
-interface CanyonChunk {
-  id: string;
-  baseX: number;
-  baseZ: number;
-  rocks: RockSpec[];
-  trees: TreeSpec[];
-}
+function WoodenDock({ dock }: { dock: ChunkDock }) {
+  const [x, y, z] = dock.position;
+  const { width, length, hasCamp } = dock;
+  const pileOffsetX = width / 2 - 0.35;
+  const pileOffsetZ = length / 2 - 0.3;
+  const flameRef = useRef<THREE.Mesh>(null);
 
-// Seamless 2D torus wrap box (110m x 110m -> wraps at ±55m, beyond fog far=45m in every direction)
-const WRAP_HALF = 55;
-const WRAP_SIZE = WRAP_HALF * 2;
-
-// Free-roam canyon islands & cliffs scrolling in BOTH X and Z opposite boatPhysics.(vx, vz).
-// Initial layout preserves the iconic framing cliffs on left & right of spawn.
-const CANYON_CHUNKS: CanyonChunk[] = [
-  // Left side of spawn (slightly wider for scaled 3.6m x 6.4m boat)
-  {
-    id: "L1",
-    baseX: -19.2,
-    baseZ: -5.5,
-    rocks: [
-      { position: [0, 0.6, 0], scale: [5.0, 5.2, 6.2], rotation: [0, -0.25, -0.05], color: "#5e4c41", seed: 2, detail: 1 },
-      { position: [4.2, -0.2, 1.3], scale: [2.1, 1.5, 2.4], rotation: [0, 0.7, 0], color: "#534843", seed: 5, detail: 0 },
-    ],
-    trees: [
-      { position: [0.6, 4.1, 0.7], scale: 0.95, rotationY: 2.3 },
-      { position: [-1.0, 4.0, -1.7], scale: 0.85, rotationY: 0.9 },
-    ],
-  },
-  {
-    id: "L2",
-    baseX: -20.8,
-    baseZ: -17.5,
-    rocks: [
-      { position: [0, 2.0, 0], scale: [6.2, 7.6, 8.2], rotation: [0, 0.18, 0.04], color: "#4e433e", seed: 1, detail: 1 },
-      { position: [4.3, 0.0, 4.2], scale: [3.2, 2.5, 3.8], rotation: [0.05, 0.4, 0], color: "#3d3735", seed: 4, detail: 0 },
-    ],
-    trees: [
-      { position: [0.3, 7.2, 1.0], scale: 1.15, rotationY: 0.4 },
-      { position: [1.9, 6.9, -1.6], scale: 0.95, rotationY: 1.7 },
-    ],
-  },
-  {
-    id: "L3",
-    baseX: -19.5,
-    baseZ: -31.5,
-    rocks: [
-      { position: [0, 3.3, 0], scale: [7.4, 9.6, 7.2], rotation: [0, 0.35, 0], color: "#413b39", seed: 3, detail: 1 },
-      { position: [4.3, 0.2, 3.3], scale: [3.8, 3.2, 4.0], rotation: [0, -0.5, 0], color: "#5c4d44", seed: 6, detail: 0 },
-    ],
-    trees: [
-      { position: [0.1, 9.7, 0.7], scale: 1.25, rotationY: 1.2 },
-      { position: [2.1, 9.2, -1.1], scale: 1.0, rotationY: 2.8 },
-    ],
-  },
-
-  // Right side of spawn (slightly wider for scaled 3.6m x 6.4m boat)
-  {
-    id: "R1",
-    baseX: 19.4,
-    baseZ: -6.8,
-    rocks: [
-      { position: [0, -0.7, 0], scale: [5.1, 5.6, 6.0], rotation: [0, 0.3, 0.05], color: "#5b4a3f", seed: 12, detail: 1 },
-      { position: [-3.8, -0.2, 1.8], scale: [2.2, 1.6, 2.5], rotation: [0, 0.5, 0], color: "#5d4f46", seed: 15, detail: 0 },
-    ],
-    trees: [
-      { position: [-0.4, 3.1, 0.6], scale: 0.95, rotationY: 1.4 },
-      { position: [1.2, 2.9, -1.6], scale: 0.82, rotationY: 3.0 },
-    ],
-  },
-  {
-    id: "R2",
-    baseX: 21.6,
-    baseZ: -20.0,
-    rocks: [
-      { position: [0, 1.1, 0], scale: [6.8, 8.8, 9.0], rotation: [0, -0.22, -0.04], color: "#473f3b", seed: 11, detail: 1 },
-      { position: [-4.6, 0.1, 4.3], scale: [3.4, 2.7, 3.6], rotation: [0, -0.6, 0.05], color: "#4f4642", seed: 14, detail: 0 },
-    ],
-    trees: [
-      { position: [-0.8, 6.9, 1.3], scale: 1.2, rotationY: 0.7 },
-      { position: [1.4, 6.6, -1.5], scale: 0.95, rotationY: 2.1 },
-    ],
-  },
-  {
-    id: "R3",
-    baseX: 20.5,
-    baseZ: -33.5,
-    rocks: [
-      { position: [0, 2.3, 0], scale: [7.5, 10.4, 7.5], rotation: [0, -0.4, 0], color: "#3c3735", seed: 13, detail: 1 },
-      { position: [-4.3, -0.2, 3.5], scale: [3.6, 3.4, 4.2], rotation: [0, 0.28, 0], color: "#443d3a", seed: 16, detail: 0 },
-    ],
-    trees: [
-      { position: [-0.7, 9.2, 0.7], scale: 1.3, rotationY: 0.2 },
-      { position: [1.3, 8.6, -1.3], scale: 1.05, rotationY: 1.9 },
-    ],
-  },
-
-  // Distant open-water islands around all quadrants for rich 360° free-roam exploration
-  {
-    id: "I1",
-    baseX: -42,
-    baseZ: -40,
-    rocks: [
-      { position: [0, 1.2, 0], scale: [6.0, 6.8, 6.6], rotation: [0, 0.4, 0], color: "#4b413d", seed: 21, detail: 1 },
-    ],
-    trees: [
-      { position: [-0.8, 5.8, 0.5], scale: 1.1, rotationY: 0.8 },
-      { position: [1.2, 5.5, -0.9], scale: 0.9, rotationY: 2.4 },
-    ],
-  },
-  {
-    id: "I2",
-    baseX: 40,
-    baseZ: -44,
-    rocks: [
-      { position: [0, 1.5, 0], scale: [6.5, 7.4, 6.0], rotation: [0, -0.5, 0], color: "#453d39", seed: 22, detail: 1 },
-    ],
-    trees: [
-      { position: [0.5, 6.4, -0.4], scale: 1.2, rotationY: 1.5 },
-      { position: [-1.4, 6.1, 0.8], scale: 0.92, rotationY: 2.9 },
-    ],
-  },
-  {
-    id: "I3",
-    baseX: -38,
-    baseZ: 22,
-    rocks: [
-      { position: [0, 0.8, 0], scale: [5.4, 5.8, 5.6], rotation: [0, 0.9, 0], color: "#544740", seed: 23, detail: 1 },
-      { position: [3.2, -0.1, -1.8], scale: [2.4, 2.0, 2.6], rotation: [0, 0.2, 0], color: "#413b38", seed: 24, detail: 0 },
-    ],
-    trees: [
-      { position: [0.0, 4.7, 0.2], scale: 1.0, rotationY: 0.3 },
-    ],
-  },
-  {
-    id: "I4",
-    baseX: 36,
-    baseZ: 26,
-    rocks: [
-      { position: [0, 1.0, 0], scale: [5.8, 6.2, 5.2], rotation: [0, -0.8, 0], color: "#4d433e", seed: 25, detail: 1 },
-    ],
-    trees: [
-      { position: [-0.6, 5.1, -0.3], scale: 1.05, rotationY: 1.8 },
-      { position: [1.0, 4.9, 0.7], scale: 0.85, rotationY: 0.5 },
-    ],
-  },
-];
-
-function wrapToroidal(value: number): number {
-  return ((((value + WRAP_HALF) % WRAP_SIZE) + WRAP_SIZE) % WRAP_SIZE) - WRAP_HALF;
-}
-
-function CanyonTreadmill() {
-  const chunkRefs = useRef<(THREE.Group | null)[]>([]);
-
-  // Position every chunk directly from worldX/worldZ modulo WRAP_SIZE so both
-  // co-op players always see identical islands with zero floating-point drift.
-  useFrame(() => {
-    for (let i = 0; i < CANYON_CHUNKS.length; i++) {
-      const grp = chunkRefs.current[i];
-      if (!grp) continue;
-      const chunk = CANYON_CHUNKS[i];
-      grp.position.x = wrapToroidal(chunk.baseX - boatPhysics.worldX);
-      grp.position.z = wrapToroidal(chunk.baseZ - boatPhysics.worldZ);
-    }
+  useFrame((state) => {
+    if (!flameRef.current) return;
+    const flicker = 0.85 + Math.sin(state.clock.elapsedTime * 12) * 0.2;
+    flameRef.current.scale.set(flicker, 0.9 + (flicker - 0.85) * 1.4, flicker);
   });
 
   return (
-    <group>
-      {CANYON_CHUNKS.map((chunk, i) => (
-        <group
-          key={chunk.id}
-          position={[chunk.baseX, 0, chunk.baseZ]}
-          ref={(el) => {
-            chunkRefs.current[i] = el;
-          }}
-        >
-          {chunk.rocks.map((rock) => (
-            <JaggedRock key={rock.seed} {...rock} />
-          ))}
-          {chunk.trees.map((tree, idx) => (
-            <PineTree key={idx} {...tree} />
-          ))}
+    <group position={[x, 0, z]}>
+      {/* Wooden dock deck */}
+      <mesh position={[0, y, 0]}>
+        <boxGeometry args={[width, 0.14, length]} />
+        <meshStandardMaterial color="#7c5233" roughness={0.85} />
+      </mesh>
+      {/* Side edge trim beams */}
+      <mesh position={[0, y + 0.04, length / 2 - 0.08]}>
+        <boxGeometry args={[width, 0.12, 0.16]} />
+        <meshStandardMaterial color="#5c3a21" roughness={0.88} />
+      </mesh>
+      <mesh position={[0, y + 0.04, -length / 2 + 0.08]}>
+        <boxGeometry args={[width, 0.12, 0.16]} />
+        <meshStandardMaterial color="#5c3a21" roughness={0.88} />
+      </mesh>
+      {/* Support pilings firmly anchored underwater */}
+      {(
+        [
+          [-pileOffsetX, -pileOffsetZ],
+          [0, -pileOffsetZ],
+          [pileOffsetX, -pileOffsetZ],
+          [-pileOffsetX, pileOffsetZ],
+          [0, pileOffsetZ],
+          [pileOffsetX, pileOffsetZ],
+        ] as const
+      ).map(([px, pz], i) => (
+        <mesh key={i} position={[px, 0.1, pz]}>
+          <cylinderGeometry args={[0.14, 0.16, 1.5, 8]} />
+          <meshStandardMaterial color="#4a2e1b" roughness={0.95} flatShading />
+        </mesh>
+      ))}
+      {/* Dock lantern post */}
+      <mesh position={[width / 2 - 0.25, y + 0.65, length / 2 - 0.25]}>
+        <cylinderGeometry args={[0.05, 0.06, 1.3, 6]} />
+        <meshStandardMaterial color="#3b2618" roughness={0.9} />
+      </mesh>
+      <mesh position={[width / 2 - 0.25, y + 1.32, length / 2 - 0.25]}>
+        <sphereGeometry args={[0.13, 10, 10]} />
+        <meshStandardMaterial
+          color="#ffe0a3"
+          emissive="#ffb347"
+          emissiveIntensity={2.2}
+        />
+      </mesh>
+      <pointLight
+        position={[width / 2 - 0.25, y + 1.32, length / 2 - 0.25]}
+        color="#ffb347"
+        intensity={10}
+        distance={10}
+        decay={2}
+      />
+
+      {/* Optional cozy camp on the adjacent island shelf */}
+      {hasCamp && (
+        <group position={[-5.2, 1.55, 0.5]}>
+          {/* Campfire stone ring */}
+          <mesh position={[0, 0.08, 0]}>
+            <torusGeometry args={[0.55, 0.12, 6, 10]} />
+            <meshStandardMaterial color="#57534e" roughness={0.95} flatShading />
+          </mesh>
+          {/* Crossed logs */}
+          <mesh position={[0, 0.16, 0]} rotation={[0, 0.4, Math.PI / 2]}>
+            <cylinderGeometry args={[0.08, 0.09, 0.85, 6]} />
+            <meshStandardMaterial color="#4a2e1b" roughness={0.95} />
+          </mesh>
+          <mesh position={[0, 0.16, 0]} rotation={[0, -0.7, Math.PI / 2]}>
+            <cylinderGeometry args={[0.08, 0.09, 0.85, 6]} />
+            <meshStandardMaterial color="#3b2416" roughness={0.95} />
+          </mesh>
+          {/* Flickering campfire flame */}
+          <mesh ref={flameRef} position={[0, 0.48, 0]}>
+            <coneGeometry args={[0.28, 0.72, 6]} />
+            <meshStandardMaterial
+              color="#fdba74"
+              emissive="#f97316"
+              emissiveIntensity={2.8}
+              flatShading
+            />
+          </mesh>
+          <pointLight
+            position={[0, 0.8, 0]}
+            color="#ff9f43"
+            intensity={16}
+            distance={14}
+            decay={2}
+          />
+
+          {/* Cozy low-poly A-frame tent */}
+          <mesh position={[-1.8, 0.75, -2.6]} rotation={[0, 0.4, 0]}>
+            <coneGeometry args={[1.45, 1.65, 4]} />
+            <meshStandardMaterial color="#d97706" roughness={0.92} flatShading />
+          </mesh>
         </group>
+      )}
+    </group>
+  );
+}
+
+function CoveWaterfall({ waterfall }: { waterfall: ChunkWaterfall }) {
+  const mistRef = useRef<THREE.Mesh>(null);
+  const ribbonMatRef = useRef<THREE.MeshStandardMaterial>(null);
+
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    if (mistRef.current) {
+      const pulse = 0.96 + Math.sin(t * 2.1) * 0.08;
+      mistRef.current.scale.set(pulse, 1, pulse);
+    }
+    if (ribbonMatRef.current) {
+      ribbonMatRef.current.emissiveIntensity = 0.25 + Math.sin(t * 5.2) * 0.08;
+    }
+  });
+
+  const [x, y, z] = waterfall.position;
+  return (
+    <group position={[x, 0, z]}>
+      {/* Shimmering cascading water ribbon */}
+      <mesh position={[0, y, 0]}>
+        <planeGeometry args={[waterfall.width, waterfall.height]} />
+        <meshStandardMaterial
+          ref={ribbonMatRef}
+          color="#bae6fd"
+          emissive="#7dd3fc"
+          emissiveIntensity={0.28}
+          roughness={0.2}
+          metalness={0.1}
+          transparent
+          opacity={0.78}
+        />
+      </mesh>
+      {/* White foam strip along the bottom splash line */}
+      <mesh ref={mistRef} position={[0, 0.12, 1.4]} rotation={[-Math.PI / 2, 0, 0]}>
+        <circleGeometry args={[waterfall.width * 0.72, 18]} />
+        <meshStandardMaterial
+          color="#f0f9ff"
+          roughness={1}
+          transparent
+          opacity={0.45}
+          depthWrite={false}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+function RiverChunk({ chunk }: { chunk: RiverChunkConfig }) {
+  return (
+    <group>
+      {chunk.rocks.map((rock: ChunkRock) => (
+        <JaggedRock
+          key={rock.id}
+          position={rock.position}
+          scale={rock.scale}
+          rotation={rock.rotation}
+          color={rock.color}
+          seed={rock.seed}
+          detail={rock.detail}
+        />
+      ))}
+      {chunk.trees.map((tree: ChunkTree) => (
+        <PineTree
+          key={tree.id}
+          position={tree.position}
+          scale={tree.scale}
+          rotationY={tree.rotationY}
+        />
+      ))}
+      {chunk.dock && <WoodenDock dock={chunk.dock} />}
+      {chunk.waterfall && <CoveWaterfall waterfall={chunk.waterfall} />}
+    </group>
+  );
+}
+
+/**
+ * Streams ONLY currentChunk and nextChunk from JSON-serializable CHUNKS_CONFIG.
+ * Distant chunks behind are unmounted to keep mobile performance smooth.
+ * World wrapper shifts by (-worldX, 0, -worldZ) so co-op players stay drift-free.
+ */
+function ChunkStreamer() {
+  const currentChunkIndex = useBoatStore((state) => state.currentChunkIndex);
+  const worldGroupRef = useRef<THREE.Group>(null);
+
+  const activeChunks = useMemo(() => {
+    const list: RiverChunkConfig[] = [];
+    const current = CHUNKS_CONFIG[currentChunkIndex];
+    const next = CHUNKS_CONFIG[currentChunkIndex + 1];
+    if (current) list.push(current);
+    if (next) list.push(next);
+    return list;
+  }, [currentChunkIndex]);
+
+  useFrame(() => {
+    if (!worldGroupRef.current) return;
+    worldGroupRef.current.position.x = -boatPhysics.worldX;
+    worldGroupRef.current.position.z = -boatPhysics.worldZ;
+  });
+
+  return (
+    <group ref={worldGroupRef}>
+      {activeChunks.map((chunk) => (
+        <RiverChunk key={chunk.id} chunk={chunk} />
       ))}
     </group>
   );
@@ -358,7 +397,7 @@ function CanyonTreadmill() {
 
 function MapScenery({ map }: { map: WorldMap }) {
   if (map === "canyon") {
-    return <CanyonTreadmill />;
+    return <ChunkStreamer />;
   }
 
   if (map === "waterfall") {

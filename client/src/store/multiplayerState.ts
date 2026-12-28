@@ -17,6 +17,7 @@ export interface RoomBoatState {
   timeOfDay: TimeOfDay;
   isCooking: boolean;
   lightOn: boolean;
+  currentChunkIndex?: number;
 }
 
 export interface BoatTransformPayload {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { MouseEvent, PointerEvent } from "react";
+import { CHUNKS_CONFIG } from "../../config/chunksConfig";
 import { emitStatePatch } from "../../network/socketClient";
 import { boatInput, boatPhysics, resetBoatInput } from "../../store/boatInput";
 import type { InputAxes } from "../../store/boatInput";
@@ -46,6 +47,9 @@ export default function DriveHUD() {
   const playerMode = useBoatStore((state) => state.playerMode);
   const nearHelm = useBoatStore((state) => state.nearHelm);
   const setPlayerMode = useBoatStore((state) => state.setPlayerMode);
+  const currentChunkIndex = useBoatStore((state) => state.currentChunkIndex);
+  const autoTurningToast = useBoatStore((state) => state.autoTurningToast);
+  const currentChunk = CHUNKS_CONFIG[currentChunkIndex] ?? CHUNKS_CONFIG[0];
 
   const mpStatus = useMultiplayerStore((state) => state.status);
   const roomId = useMultiplayerStore((state) => state.roomId);
@@ -55,7 +59,20 @@ export default function DriveHUD() {
   const hasEntered = useMultiplayerStore((state) => state.hasEntered);
 
   const [copied, setCopied] = useState(false);
+  const [hiddenMilestone, setHiddenMilestone] = useState<string | null>(null);
   const isDriving = playerMode === "DRIVING";
+  const milestoneBanner =
+    hasEntered && hiddenMilestone !== currentChunk.milestone
+      ? currentChunk.milestone
+      : null;
+
+  // Auto-hide scenic milestone toast after 2.8s without synchronous setState in effect
+  useEffect(() => {
+    if (!hasEntered) return;
+    const shown = currentChunk.milestone;
+    const id = window.setTimeout(() => setHiddenMilestone(shown), 2800);
+    return () => window.clearTimeout(id);
+  }, [hasEntered, currentChunk.milestone]);
   const lockedByOther = driverId !== null && driverId !== selfId;
   const driverName =
     lockedByOther && driverId && players[driverId]
@@ -258,6 +275,35 @@ export default function DriveHUD() {
           </div>
         )}
       </div>
+
+      {/* Brief chunk milestone toast & GTA-style strong current warning */}
+      {(autoTurningToast || milestoneBanner) && (
+        <div
+          style={{
+            position: "absolute",
+            top: 72,
+            left: "50%",
+            transform: "translateX(-50%)",
+            padding: "8px 16px",
+            borderRadius: 999,
+            border: autoTurningToast
+              ? "1px solid rgba(251, 146, 60, 0.7)"
+              : "1px solid rgba(255, 255, 255, 0.22)",
+            background: autoTurningToast
+              ? "rgba(124, 45, 18, 0.82)"
+              : "rgba(15, 23, 42, 0.65)",
+            backdropFilter: "blur(10px)",
+            color: "#f8fafc",
+            fontSize: 13,
+            fontWeight: 600,
+            letterSpacing: "0.02em",
+            whiteSpace: "nowrap",
+            boxShadow: "0 8px 24px rgba(0, 0, 0, 0.3)",
+          }}
+        >
+          {autoTurningToast || milestoneBanner}
+        </div>
+      )}
 
       {/* Bottom mobile touch controls */}
       <div

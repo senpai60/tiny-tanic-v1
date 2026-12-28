@@ -36,6 +36,8 @@ export interface BoatState {
   playerMode: PlayerMode;
   isDriving: boolean;
   nearHelm: boolean;
+  currentChunkIndex: number;
+  autoTurningToast: string | null;
 }
 
 export interface BoatActions {
@@ -75,6 +77,8 @@ export const useBoatStore = create<BoatStore>()((set) => ({
   playerMode: "ROAMING",
   isDriving: false,
   nearHelm: false,
+  currentChunkIndex: 0,
+  autoTurningToast: null,
 
   // Actions (Inhi ko baad me Socket.io se emit karenge)
   setField: (key, value) =>

@@ -21,6 +21,7 @@ const DEFAULT_BOAT_STATE = {
   timeOfDay: "sunset",
   isCooking: true,
   lightOn: true,
+  currentChunkIndex: 0,
 };
 
 const VALID_TIME_OF_DAY = new Set(["day", "sunset", "night"]);
@@ -94,6 +95,18 @@ function sanitizePatch(room, socketId, rawPatch) {
   }
   if (typeof rawPatch.lightOn === "boolean") {
     clean.lightOn = rawPatch.lightOn;
+  }
+  if (
+    typeof rawPatch.currentChunkIndex === "number" &&
+    Number.isInteger(rawPatch.currentChunkIndex) &&
+    rawPatch.currentChunkIndex >= 0 &&
+    rawPatch.currentChunkIndex <= 10
+  ) {
+    // Only advance chunks forward so a lagging client never reverts progression
+    clean.currentChunkIndex = Math.max(
+      room.boatState.currentChunkIndex || 0,
+      rawPatch.currentChunkIndex
+    );
   }
 
   return Object.keys(clean).length > 0 ? clean : null;

@@ -3,6 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { Float } from "@react-three/drei";
 import * as THREE from "three";
 import { BOAT_DIMS } from "../../config/boatDimensions";
+import { CHUNKS_CONFIG } from "../../config/chunksConfig";
 import {
   emitBoatTransform,
   emitStatePatch,
@@ -31,10 +32,17 @@ const BRAKE_DECEL = 7.5;
 const WATER_DRAG = 1.15;
 const MAX_TURN_RATE = 1.15;
 const BOAT_SEND_INTERVAL_MS = 50; // ~20Hz outgoing sync
+const AUTO_TURN_DURATION = 1.75; // seconds for GTA-style smooth boundary turn-around
+const AUTO_TURN_SPEED = 3.6;
 
 export default function Boat() {
   const driveGroupRef = useRef<THREE.Group>(null);
   const lastBoatEmitRef = useRef(0);
+  const autoTurnRef = useRef({
+    active: false,
+    timer: 0,
+    targetYaw: 0,
+  });
   const boatName = useBoatStore((state) => state.boatName);
   const woodColor = useBoatStore((state) => state.woodColor);
   const parts = useBoatStore((state) => state.parts);
@@ -185,47 +193,104 @@ export default function Boat() {
         dt
       );
     } else {
-      const steer = isDriving ? getSteerInput() : 0;
-      const throttle = isDriving ? getThrottleInput() : 0;
-
-      // 1. Forward speed (W accelerates, release glides, S brakes cleanly to 0)
-      if (throttle > 0) {
-        boatPhysics.speed += ACCELERATION * dt;
-      } else if (throttle < 0) {
-        boatPhysics.speed = Math.max(0, boatPhysics.speed - BRAKE_DECEL * dt);
-      } else {
-        boatPhysics.speed = damp(boatPhysics.speed, 0, WATER_DRAG, dt);
-        if (boatPhysics.speed < 0.01) boatPhysics.speed = 0;
+      // Clear auto-turn toast cleanly if player steps away from helm
+      if (!isDriving && autoTurnRef.current.active) {
+        autoTurnRef.current.active = false;
+        autoTurnRef.current.timer = 0;
+        if (store.autoTurningToast !== null) {
+          store.setField("autoTurningToast", null);
+        }
       }
-      boatPhysics.speed = Math.max(
-        0,
-        Math.min(MAX_FORWARD_SPEED, boatPhysics.speed)
-      );
+
+      const activeChunk =
+        CHUNKS_CONFIG[store.currentChunkIndex] ?? CHUNKS_CONFIG[0];
+      const isLastChunk = store.currentChunkIndex >= CHUNKS_CONFIG.length - 1;
+      const autoTurn = autoTurnRef.current;
+
+      // Check river bank / rear boundary / final cove end for GTA-style smooth turn-around
+      if (isDriving && !autoTurn.active) {
+        let toast: string | null = null;
+        let targetYaw = 0;
+
+        if (boatPhysics.worldX < -activeChunk.riverHalfWidth) {
+          targetYaw = -Math.PI * 0.24; // turn smoothly inward-right & forward
+          toast = "Strong river current! Turning back...";
+        } else if (boatPhysics.worldX > activeChunk.riverHalfWidth) {
+          targetYaw = Math.PI * 0.24; // turn smoothly inward-left & forward
+          toast = "Strong river current! Turning back...";
+        } else if (boatPhysics.worldZ > activeChunk.zStart + 4) {
+          targetYaw = 0; // turn forward downriver (-Z)
+          toast = "Strong river current! Turning back...";
+        } else if (isLastChunk && boatPhysics.worldZ < activeChunk.zEnd + 18) {
+          targetYaw = Math.PI; // turn gracefully back inside Hidden Waterfall Cove
+          toast = "Waterfall cove ahead! Turning around...";
+        }
+
+        if (toast) {
+          autoTurn.active = true;
+          autoTurn.timer = 0;
+          autoTurn.targetYaw = targetYaw;
+          store.setField("autoTurningToast", toast);
+        }
+      }
+
+      if (isDriving && autoTurn.active) {
+        autoTurn.timer += dt;
+        // Smoothly override steering & gently propel back into safe bounds
+        boatPhysics.yaw = dampAngle(boatPhysics.yaw, autoTurn.targetYaw, 3.6, dt);
+        boatPhysics.speed = damp(boatPhysics.speed, AUTO_TURN_SPEED, 3.0, dt);
+        boatPhysics.angularVel = 0;
+        const yawErr = Math.sin(autoTurn.targetYaw - boatPhysics.yaw);
+        boatPhysics.rudderAngle = damp(boatPhysics.rudderAngle, -yawErr * 0.42, 6, dt);
+
+        if (autoTurn.timer >= AUTO_TURN_DURATION) {
+          autoTurn.active = false;
+          autoTurn.timer = 0;
+          store.setField("autoTurningToast", null);
+        }
+      } else {
+        const steer = isDriving ? getSteerInput() : 0;
+        const throttle = isDriving ? getThrottleInput() : 0;
+
+        // 1. Forward speed (W accelerates, release glides, S brakes cleanly to 0)
+        if (throttle > 0) {
+          boatPhysics.speed += ACCELERATION * dt;
+        } else if (throttle < 0) {
+          boatPhysics.speed = Math.max(0, boatPhysics.speed - BRAKE_DECEL * dt);
+        } else {
+          boatPhysics.speed = damp(boatPhysics.speed, 0, WATER_DRAG, dt);
+          if (boatPhysics.speed < 0.01) boatPhysics.speed = 0;
+        }
+        boatPhysics.speed = Math.max(
+          0,
+          Math.min(MAX_FORWARD_SPEED, boatPhysics.speed)
+        );
+
+        // 2. Yaw steering: hull rotates only while moving; motor pivots even when stopped
+        const turnAuthority =
+          boatPhysics.speed < 0.15
+            ? 0
+            : Math.min(1, (boatPhysics.speed - 0.15) / 2.2);
+        const targetAngularVel = -steer * MAX_TURN_RATE * turnAuthority;
+        boatPhysics.angularVel = damp(
+          boatPhysics.angularVel,
+          targetAngularVel,
+          steer !== 0 && turnAuthority > 0 ? 4.2 : 3.2,
+          dt
+        );
+        if (
+          Math.abs(boatPhysics.angularVel) < 0.002 &&
+          (steer === 0 || turnAuthority === 0)
+        ) {
+          boatPhysics.angularVel = 0;
+        }
+        boatPhysics.yaw += boatPhysics.angularVel * dt;
+
+        const targetRudder = steer * 0.42;
+        boatPhysics.rudderAngle = damp(boatPhysics.rudderAngle, targetRudder, 7, dt);
+      }
 
       const speedNorm = boatPhysics.speed / MAX_FORWARD_SPEED;
-
-      // 2. Yaw steering: hull rotates only while moving; motor pivots even when stopped
-      const turnAuthority =
-        boatPhysics.speed < 0.15
-          ? 0
-          : Math.min(1, (boatPhysics.speed - 0.15) / 2.2);
-      const targetAngularVel = -steer * MAX_TURN_RATE * turnAuthority;
-      boatPhysics.angularVel = damp(
-        boatPhysics.angularVel,
-        targetAngularVel,
-        steer !== 0 && turnAuthority > 0 ? 4.2 : 3.2,
-        dt
-      );
-      if (
-        Math.abs(boatPhysics.angularVel) < 0.002 &&
-        (steer === 0 || turnAuthority === 0)
-      ) {
-        boatPhysics.angularVel = 0;
-      }
-      boatPhysics.yaw += boatPhysics.angularVel * dt;
-
-      const targetRudder = steer * 0.42;
-      boatPhysics.rudderAngle = damp(boatPhysics.rudderAngle, targetRudder, 7, dt);
 
       // 3. True 2D heading velocity (local -Z -> world (-sin(yaw), -cos(yaw)))
       boatPhysics.vx = -Math.sin(boatPhysics.yaw) * boatPhysics.speed;
@@ -233,6 +298,18 @@ export default function Boat() {
 
       boatPhysics.worldX += boatPhysics.vx * dt;
       boatPhysics.worldZ += boatPhysics.vz * dt;
+
+      // Advance forward chunk progression (monotonic; synced to co-op partner)
+      if (
+        store.currentChunkIndex < CHUNKS_CONFIG.length - 1 &&
+        boatPhysics.worldZ <= activeChunk.zEnd
+      ) {
+        const nextIdx = store.currentChunkIndex + 1;
+        store.setField("currentChunkIndex", nextIdx);
+        if (mp.status === "connected" && mp.driverId === mp.selfId) {
+          emitStatePatch({ currentChunkIndex: nextIdx });
+        }
+      }
 
       // Keep remoteBoatRef synced so if driver releases helm, everyone stays aligned
       remoteBoatRef.x = boatPhysics.worldX;
