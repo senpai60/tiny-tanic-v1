@@ -1,8 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MouseEvent, PointerEvent } from "react";
+import { emitStatePatch } from "../../network/socketClient";
 import { boatInput, boatPhysics, resetBoatInput } from "../../store/boatInput";
 import type { InputAxes } from "../../store/boatInput";
 import { useBoatStore } from "../../store/useBoatStore";
+import { useMultiplayerStore } from "../../store/useMultiplayerStore";
 
 function touchButtonHandlers(axis: keyof InputAxes) {
   const press = (e: PointerEvent<HTMLButtonElement>) => {
@@ -44,12 +46,27 @@ export default function DriveHUD() {
   const playerMode = useBoatStore((state) => state.playerMode);
   const nearHelm = useBoatStore((state) => state.nearHelm);
   const setPlayerMode = useBoatStore((state) => state.setPlayerMode);
+
+  const mpStatus = useMultiplayerStore((state) => state.status);
+  const roomId = useMultiplayerStore((state) => state.roomId);
+  const selfId = useMultiplayerStore((state) => state.selfId);
+  const driverId = useMultiplayerStore((state) => state.driverId);
+  const players = useMultiplayerStore((state) => state.players);
+  const hasEntered = useMultiplayerStore((state) => state.hasEntered);
+
+  const [copied, setCopied] = useState(false);
   const isDriving = playerMode === "DRIVING";
+  const lockedByOther = driverId !== null && driverId !== selfId;
+  const driverName =
+    lockedByOther && driverId && players[driverId]
+      ? players[driverId].name
+      : "Someone";
+
   const speedRef = useRef<HTMLSpanElement>(null);
 
   // Update speed readout directly via DOM ref (zero React re-renders per frame)
   useEffect(() => {
-    if (!isDriving) return;
+    if (!isDriving && !lockedByOther) return;
     let rafId = 0;
     const tick = () => {
       if (speedRef.current) {
@@ -60,15 +77,43 @@ export default function DriveHUD() {
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isDriving]);
+  }, [isDriving, lockedByOther]);
+
+  if (!hasEntered) return null;
 
   const toggleHelm = (e: MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur();
+    if (lockedByOther) return;
     resetBoatInput();
-    setPlayerMode(isDriving ? "ROAMING" : "DRIVING");
+
+    if (isDriving) {
+      setPlayerMode("ROAMING");
+      if (mpStatus === "connected") {
+        emitStatePatch({ driverId: null });
+      }
+    } else {
+      setPlayerMode("DRIVING");
+      if (mpStatus === "connected" && selfId) {
+        emitStatePatch({ driverId: selfId });
+      }
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (!roomId) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("room", roomId);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
   };
 
   const showPrompt = isDriving || nearHelm;
+  const playerCount = Object.keys(players).length;
 
   return (
     <div
@@ -80,7 +125,63 @@ export default function DriveHUD() {
         fontFamily: "system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Top-center mode badge & contextual [F] Helm prompt */}
+      {/* Top-left compact Room Code + 1-click Copy Link */}
+      {mpStatus === "connected" && roomId && (
+        <div
+          style={{
+            position: "absolute",
+            top: 18,
+            left: 18,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            pointerEvents: "auto",
+            padding: "7px 12px",
+            borderRadius: 999,
+            border: "1px solid rgba(255, 255, 255, 0.2)",
+            background: "rgba(15, 23, 42, 0.62)",
+            backdropFilter: "blur(10px)",
+            color: "#f8fafc",
+            fontSize: 12,
+          }}
+        >
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 999,
+              background: "#4ade80",
+            }}
+          />
+          <span style={{ fontWeight: 700, letterSpacing: "0.06em" }}>
+            {roomId}
+          </span>
+          <span style={{ color: "rgba(203, 213, 225, 0.75)" }}>
+            · {playerCount} aboard
+          </span>
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            style={{
+              marginLeft: 4,
+              padding: "3px 9px",
+              borderRadius: 999,
+              border: "1px solid rgba(255, 255, 255, 0.22)",
+              background: copied
+                ? "rgba(34, 197, 94, 0.3)"
+                : "rgba(255, 255, 255, 0.1)",
+              color: "#f8fafc",
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            {copied ? "Copied!" : "Copy Link"}
+          </button>
+        </div>
+      )}
+
+      {/* Top-center mode badge & contextual [F] Helm prompt / driver lock */}
       <div
         style={{
           position: "absolute",
@@ -93,35 +194,52 @@ export default function DriveHUD() {
           pointerEvents: "auto",
         }}
       >
-        {showPrompt && (
-          <button
-            type="button"
-            onClick={toggleHelm}
-            style={{
-              padding: "10px 18px",
-              borderRadius: 999,
-              border: isDriving
-                ? "1px solid rgba(251, 191, 36, 0.65)"
-                : "1px solid rgba(134, 239, 172, 0.55)",
-              background: isDriving
-                ? "rgba(180, 83, 9, 0.72)"
-                : "rgba(15, 23, 42, 0.68)",
-              backdropFilter: "blur(10px)",
-              color: "#f8fafc",
-              fontSize: 14,
-              fontWeight: 600,
-              letterSpacing: "0.02em",
-              cursor: "pointer",
-              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
-            }}
-          >
-            {isDriving
-              ? "Press [F] to Leave Helm"
-              : "Press [F] to Take Helm"}
-          </button>
-        )}
+        {showPrompt &&
+          (lockedByOther ? (
+            <div
+              style={{
+                padding: "10px 18px",
+                borderRadius: 999,
+                border: "1px solid rgba(248, 113, 113, 0.55)",
+                background: "rgba(15, 23, 42, 0.74)",
+                backdropFilter: "blur(10px)",
+                color: "#fecaca",
+                fontSize: 14,
+                fontWeight: 600,
+                boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
+              }}
+            >
+              {driverName} is driving
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={toggleHelm}
+              style={{
+                padding: "10px 18px",
+                borderRadius: 999,
+                border: isDriving
+                  ? "1px solid rgba(251, 191, 36, 0.65)"
+                  : "1px solid rgba(134, 239, 172, 0.55)",
+                background: isDriving
+                  ? "rgba(180, 83, 9, 0.72)"
+                  : "rgba(15, 23, 42, 0.68)",
+                backdropFilter: "blur(10px)",
+                color: "#f8fafc",
+                fontSize: 14,
+                fontWeight: 600,
+                letterSpacing: "0.02em",
+                cursor: "pointer",
+                boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
+              }}
+            >
+              {isDriving
+                ? "Press [F] to Leave Helm"
+                : "Press [F] to Take Helm"}
+            </button>
+          ))}
 
-        {isDriving && (
+        {(isDriving || lockedByOther) && (
           <div
             style={{
               padding: "9px 14px",
@@ -141,7 +259,7 @@ export default function DriveHUD() {
         )}
       </div>
 
-      {/* Bottom mobile touch controls (walk in ROAMING, steer/throttle in DRIVING) */}
+      {/* Bottom mobile touch controls */}
       <div
         style={{
           position: "absolute",
@@ -188,7 +306,9 @@ export default function DriveHUD() {
       >
         {isDriving
           ? "DRIVING · WASD / Arrows · [F] Leave"
-          : "ROAMING · WASD to walk to motor"}
+          : lockedByOther
+            ? `ROAMING · ${driverName} is driving`
+            : "ROAMING · WASD to walk to motor"}
       </div>
 
       <div

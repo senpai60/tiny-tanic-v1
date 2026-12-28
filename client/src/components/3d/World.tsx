@@ -315,26 +315,22 @@ const CANYON_CHUNKS: CanyonChunk[] = [
   },
 ];
 
+function wrapToroidal(value: number): number {
+  return ((((value + WRAP_HALF) % WRAP_SIZE) + WRAP_SIZE) % WRAP_SIZE) - WRAP_HALF;
+}
+
 function CanyonTreadmill() {
   const chunkRefs = useRef<(THREE.Group | null)[]>([]);
 
-  useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.05);
-    const dx = -boatPhysics.vx * dt;
-    const dz = -boatPhysics.vz * dt;
-    if (dx === 0 && dz === 0) return;
-
+  // Position every chunk directly from worldX/worldZ modulo WRAP_SIZE so both
+  // co-op players always see identical islands with zero floating-point drift.
+  useFrame(() => {
     for (let i = 0; i < CANYON_CHUNKS.length; i++) {
       const grp = chunkRefs.current[i];
       if (!grp) continue;
-      grp.position.x += dx;
-      grp.position.z += dz;
-
-      if (grp.position.x > WRAP_HALF) grp.position.x -= WRAP_SIZE;
-      else if (grp.position.x < -WRAP_HALF) grp.position.x += WRAP_SIZE;
-
-      if (grp.position.z > WRAP_HALF) grp.position.z -= WRAP_SIZE;
-      else if (grp.position.z < -WRAP_HALF) grp.position.z += WRAP_SIZE;
+      const chunk = CANYON_CHUNKS[i];
+      grp.position.x = wrapToroidal(chunk.baseX - boatPhysics.worldX);
+      grp.position.z = wrapToroidal(chunk.baseZ - boatPhysics.worldZ);
     }
   });
 
