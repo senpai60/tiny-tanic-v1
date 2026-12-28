@@ -33,6 +33,8 @@ import {
 import type { PBRMapSet } from "../../../hooks/usePBRTextures";
 import { useBoatStore } from "../../../store/useBoatStore";
 import BlueprintBoat from "../parts/BlueprintBoat";
+import InstancedGLBForest from "../InstancedGLBForest";
+import { IS_MOBILE_GPU } from "../../../utils/device";
 
 /**
  * Generates a continuous smooth flat ribbon BufferGeometry directly from ROAD_SAMPLES.
@@ -98,70 +100,31 @@ function WindingRoadMesh() {
 }
 
 /**
- * 280+ pine trees rendered in just 4 GPU draw calls via THREE.InstancedMesh!
+ * Ultra-optimized GLB pine forest using /models/pine_tree.glb (~2 draw calls!).
+ * On mobile GPUs, keeps roadside pines dense while thinning distant background trees by ~38%.
  */
 function InstancedPineForest() {
-  const trunkRef = useRef<THREE.InstancedMesh>(null);
-  const lowRef = useRef<THREE.InstancedMesh>(null);
-  const midRef = useRef<THREE.InstancedMesh>(null);
-  const topRef = useRef<THREE.InstancedMesh>(null);
-
-  const count = INSTANCED_TREES.length;
-
-  useLayoutEffect(() => {
-    const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
-
-    const applyLayer = (
-      mesh: THREE.InstancedMesh | null,
-      yOffset: number,
-      baseHex: string,
-      tintShift: number
-    ) => {
-      if (!mesh) return;
-      for (let i = 0; i < count; i++) {
-        const t = INSTANCED_TREES[i];
-        dummy.position.set(t.x, yOffset * t.scale, t.z);
-        dummy.rotation.set(0, t.rotY, 0);
-        dummy.scale.setScalar(t.scale);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-
-        if (tintShift !== 0) {
-          color.set(baseHex);
-          color.offsetHSL(0, (t.tint - 0.5) * 0.08, (t.tint - 0.5) * tintShift);
-          mesh.setColorAt(i, color);
-        }
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    };
-
-    applyLayer(trunkRef.current, 0.78, "#4a3222", 0);
-    applyLayer(lowRef.current, 2.25, "#1f4d2e", 0.09);
-    applyLayer(midRef.current, 3.45, "#28613a", 0.1);
-    applyLayer(topRef.current, 4.55, "#337346", 0.11);
-  }, [count]);
+  const instances = useMemo(() => {
+    const mobileLimit = IS_MOBILE_GPU
+      ? Math.round(INSTANCED_TREES.length * 0.62)
+      : INSTANCED_TREES.length;
+    return INSTANCED_TREES.slice(0, mobileLimit).map((t) => ({
+      x: t.x,
+      y: 0,
+      z: t.z,
+      scale: 0.78 + t.tint * 0.65, // Organic 0.78..1.43 variation (~9.5..17m tall)
+      rotY: t.rotY,
+      tint: t.tint,
+    }));
+  }, []);
 
   return (
-    <group>
-      <instancedMesh ref={trunkRef} args={[undefined, undefined, count]}>
-        <cylinderGeometry args={[0.19, 0.3, 1.56, 6]} />
-        <meshStandardMaterial color="#4a3222" roughness={0.95} flatShading />
-      </instancedMesh>
-      <instancedMesh ref={lowRef} args={[undefined, undefined, count]}>
-        <coneGeometry args={[1.45, 2.5, 6]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.92} flatShading />
-      </instancedMesh>
-      <instancedMesh ref={midRef} args={[undefined, undefined, count]}>
-        <coneGeometry args={[1.08, 2.1, 6]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.9} flatShading />
-      </instancedMesh>
-      <instancedMesh ref={topRef} args={[undefined, undefined, count]}>
-        <coneGeometry args={[0.72, 1.7, 6]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.88} flatShading />
-      </instancedMesh>
-    </group>
+    <InstancedGLBForest
+      instances={instances}
+      castShadow={!IS_MOBILE_GPU}
+      receiveShadow
+      baseScale={1}
+    />
   );
 }
 

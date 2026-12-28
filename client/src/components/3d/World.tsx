@@ -12,11 +12,12 @@ import type {
   ChunkDriftwood,
   ChunkRock,
   ChunkRockArch,
-  ChunkTree,
   ChunkWaterfall,
   RiverChunkConfig,
   SupplyDropConfig,
 } from "../../config/chunksConfig";
+import InstancedGLBForest from "./InstancedGLBForest";
+import { IS_MOBILE_GPU } from "../../utils/device";
 import { boatPhysics } from "../../store/boatInput";
 import { useBoatStore } from "../../store/useBoatStore";
 import type { TimeOfDay, WorldMap } from "../../store/useBoatStore";
@@ -266,37 +267,6 @@ function JaggedRock({
         roughness={0.95}
       />
     </mesh>
-  );
-}
-
-function PineTree({
-  position,
-  scale = 1,
-  rotationY = 0,
-}: {
-  position: [number, number, number];
-  scale?: number;
-  rotationY?: number;
-}) {
-  return (
-    <group position={position} scale={scale} rotation={[0, rotationY, 0]}>
-      <mesh position={[0, 0.45, 0]} castShadow>
-        <cylinderGeometry args={[0.14, 0.2, 0.9, 6]} />
-        <meshStandardMaterial color="#4a3222" roughness={0.95} flatShading />
-      </mesh>
-      <mesh position={[0, 1.45, 0]} castShadow>
-        <coneGeometry args={[1.05, 1.8, 6]} />
-        <meshStandardMaterial color="#1f4d2e" roughness={0.9} flatShading />
-      </mesh>
-      <mesh position={[0, 2.35, 0]} castShadow>
-        <coneGeometry args={[0.82, 1.55, 6]} />
-        <meshStandardMaterial color="#28613a" roughness={0.9} flatShading />
-      </mesh>
-      <mesh position={[0, 3.1, 0]} castShadow>
-        <coneGeometry args={[0.56, 1.3, 6]} />
-        <meshStandardMaterial color="#337346" roughness={0.9} flatShading />
-      </mesh>
-    </group>
   );
 }
 
@@ -810,6 +780,18 @@ function RiverChunk({
 }) {
   const showDrop =
     chunk.supplyDrop && !collectedDropIds.includes(chunk.supplyDrop.id);
+  const treeInstances = useMemo(
+    () =>
+      chunk.trees.map((t, i) => ({
+        x: t.position[0],
+        y: t.position[1],
+        z: t.position[2],
+        scale: Math.max(0.75, Math.min(1.45, t.scale * 0.68)),
+        rotY: t.rotationY,
+        tint: Math.sin(i * 19.7 + chunk.index * 7) * 0.5 + 0.5,
+      })),
+    [chunk.trees, chunk.index]
+  );
   return (
     <group>
       {chunk.rocks.map((rock: ChunkRock) => (
@@ -823,14 +805,12 @@ function RiverChunk({
           detail={rock.detail}
         />
       ))}
-      {chunk.trees.map((tree: ChunkTree) => (
-        <PineTree
-          key={tree.id}
-          position={tree.position}
-          scale={tree.scale}
-          rotationY={tree.rotationY}
-        />
-      ))}
+      <InstancedGLBForest
+        instances={treeInstances}
+        castShadow={!IS_MOBILE_GPU}
+        receiveShadow
+        baseScale={1}
+      />
       {chunk.reedCount && (
         <InstancedReeds
           zStart={chunk.zStart}
@@ -1013,7 +993,13 @@ export default function World() {
       <fog attach="fog" args={[preset.fog, fogNear, fogFar]} />
 
       <SkyDome topColor={preset.skyTop} horizonColor={preset.fog} />
-      <DistantMountains color={isNight ? "#0d172a" : timeOfDay === "sunset" ? "#5a4648" : "#6c8ea8"} />
+      {gamePhase !== "HUB_FOREST" && (
+        <DistantMountains
+          color={
+            isNight ? "#0d172a" : timeOfDay === "sunset" ? "#5a4648" : "#6c8ea8"
+          }
+        />
+      )}
 
       <EnvErrorBoundary>
         <Suspense fallback={null}>
