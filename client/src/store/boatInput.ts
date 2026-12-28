@@ -1,4 +1,4 @@
-import { BOAT_DIMS } from "../config/boatDimensions";
+import { FLOOR_Y } from "../config/boatBlueprint";
 
 export interface InputAxes {
   left: boolean;
@@ -22,40 +22,44 @@ export const boatInput: {
 
 /**
  * Non-reactive 60fps boat heading & 360° free-roam physics state.
- * The boat stays anchored at world (0, 0, 0) while rotating freely around Y.
- * World scenery and water ripples scroll oppositely by (vx, vz).
  */
 export const boatPhysics = {
-  speed: 0, // forward speed (m/s), strictly >= 0 (brake stops cleanly at 0)
-  vx: 0, // world X velocity = -sin(yaw) * speed
-  vz: 0, // world Z velocity = -cos(yaw) * speed
-  worldX: 0, // accumulated free-roam X coordinate (for minimap / multiplayer sync)
-  worldZ: 0, // accumulated free-roam Z coordinate
-  yaw: 0, // unclamped 360° heading angle around Y-axis (rad; +yaw turns left)
-  angularVel: 0, // yaw angular velocity (rad/s) for water-like inertia
-  rudderAngle: 0, // rear trolling motor pivot angle (rad)
-  roll: 0, // subtle banking lean around Z-axis (rad)
-  pitch: 0, // subtle bow lift around X-axis (rad)
+  speed: 0,
+  vx: 0,
+  vz: 0,
+  worldX: 0,
+  worldZ: 0,
+  yaw: 0,
+  angularVel: 0,
+  rudderAngle: 0,
+  roll: 0,
+  pitch: 0,
 };
 
 /**
  * Non-reactive 60fps local player state in BOAT-LOCAL coordinates.
- * Keeping the character as a child of <Boat/> means y = deck top is always flat.
+ * Supports both Floor 0 (y=0.45) and Floor 1 (y=2.65) via ladder climbing.
  */
 export interface PlayerLocalState {
   x: number;
+  y: number;
   z: number;
+  floorLevel: 0 | 1 | 2;
   yaw: number;
   isMoving: boolean;
   nearHelm: boolean;
+  nearLadder: boolean;
 }
 
 export const playerState: PlayerLocalState = {
-  x: BOAT_DIMS.player.spawnPos.x,
-  z: BOAT_DIMS.player.spawnPos.z,
-  yaw: 0, // faces -Z (into cabin) by default
+  x: 0,
+  y: FLOOR_Y[0],
+  z: 1.4,
+  floorLevel: 0,
+  yaw: 0,
   isMoving: false,
   nearHelm: false,
+  nearLadder: false,
 };
 
 export function getSteerInput(): number {

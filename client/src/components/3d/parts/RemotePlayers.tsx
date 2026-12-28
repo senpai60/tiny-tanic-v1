@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import * as THREE from "three";
-import { BOAT_DIMS } from "../../../config/boatDimensions";
+import { floorTopY } from "../../../config/boatBlueprint";
 import {
   chatBubblesRef,
   remotePlayersRef,
@@ -23,6 +23,7 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
 
   const curRef = useRef({
     x: player.localX,
+    y: player.localY ?? floorTopY(player.floorLevel ?? 0),
     z: player.localZ,
     yaw: player.rotY,
     walkPhase: 0,
@@ -39,17 +40,19 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
     if (target) {
       const alpha = 1 - Math.exp(-12 * dt);
       const nextX = THREE.MathUtils.lerp(cur.x, target.localX, alpha);
+      const nextY = THREE.MathUtils.lerp(cur.y, target.localY, alpha);
       const nextZ = THREE.MathUtils.lerp(cur.z, target.localZ, alpha);
       const movedDist = Math.hypot(nextX - cur.x, nextZ - cur.z);
       moving = movedDist > 0.002 && target.state !== "DRIVING";
       cur.x = nextX;
+      cur.y = nextY;
       cur.z = nextZ;
       cur.yaw = dampAngle(cur.yaw, target.rotY, 12, dt);
       isRemoteDriving = target.state === "DRIVING";
     }
 
     if (rootRef.current) {
-      rootRef.current.position.set(cur.x, BOAT_DIMS.deck.topY, cur.z);
+      rootRef.current.position.set(cur.x, cur.y, cur.z);
       rootRef.current.rotation.y = cur.yaw;
     }
 
@@ -89,7 +92,11 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
   return (
     <group
       ref={rootRef}
-      position={[player.localX, BOAT_DIMS.deck.topY, player.localZ]}
+      position={[
+        player.localX,
+        player.localY ?? floorTopY(player.floorLevel ?? 0),
+        player.localZ,
+      ]}
     >
       <StylizedCharacterMesh
         color={player.color}

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { MouseEvent, PointerEvent } from "react";
+import { findClimbableTiles, findHelmTile } from "../../config/boatBlueprint";
 import { CHUNKS_CONFIG } from "../../config/chunksConfig";
 import { emitStatePatch } from "../../network/socketClient";
-import { boatInput, boatPhysics, resetBoatInput } from "../../store/boatInput";
+import { boatInput, boatPhysics, playerState, resetBoatInput } from "../../store/boatInput";
 import type { InputAxes } from "../../store/boatInput";
 import { useBoatStore } from "../../store/useBoatStore";
 import { useMultiplayerStore } from "../../store/useMultiplayerStore";
@@ -44,21 +45,24 @@ const padButtonStyle = {
 };
 
 export default function DriveHUD() {
+  const gamePhase = useBoatStore((state) => state.gamePhase);
   const playerMode = useBoatStore((state) => state.playerMode);
   const nearHelm = useBoatStore((state) => state.nearHelm);
+  const nearLadder = useBoatStore((state) => state.nearLadder);
+  const playerFloor = useBoatStore((state) => state.playerFloor);
+  const boatBlueprint = useBoatStore((state) => state.boatBlueprint);
+  const setField = useBoatStore((state) => state.setField);
   const setPlayerMode = useBoatStore((state) => state.setPlayerMode);
   const currentChunkIndex = useBoatStore((state) => state.currentChunkIndex);
   const autoTurningToast = useBoatStore((state) => state.autoTurningToast);
   const currentChunk = CHUNKS_CONFIG[currentChunkIndex] ?? CHUNKS_CONFIG[0];
 
   const mpStatus = useMultiplayerStore((state) => state.status);
-  const roomId = useMultiplayerStore((state) => state.roomId);
   const selfId = useMultiplayerStore((state) => state.selfId);
   const driverId = useMultiplayerStore((state) => state.driverId);
   const players = useMultiplayerStore((state) => state.players);
   const hasEntered = useMultiplayerStore((state) => state.hasEntered);
 
-  const [copied, setCopied] = useState(false);
   const [hiddenMilestone, setHiddenMilestone] = useState<string | null>(null);
   const isDriving = playerMode === "DRIVING";
   const milestoneBanner =
@@ -96,7 +100,41 @@ export default function DriveHUD() {
     return () => cancelAnimationFrame(rafId);
   }, [isDriving, lockedByOther]);
 
-  if (!hasEntered) return null;
+  if (!hasEntered || gamePhase === "BOAT_BUILDER") return null;
+
+  const toggleBuilder = () => {
+    resetBoatInput();
+    setPlayerMode("ROAMING");
+    setField("gamePhase", "BOAT_BUILDER");
+    if (mpStatus === "connected") {
+      emitStatePatch({ gamePhase: "BOAT_BUILDER", driverId: null });
+    }
+  };
+
+  const handleClimbLadder = (e: MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    const climbables = findClimbableTiles(boatBlueprint);
+    const hasUp = climbables.some(
+      (c) =>
+        c.coord.y === playerFloor &&
+        playerFloor < 2 &&
+        Math.hypot(playerState.x - c.localX, playerState.z - c.localZ) <= 1.25
+    );
+    const nextFloor: 0 | 1 | 2 = hasUp
+      ? ((playerFloor + 1) as 0 | 1 | 2)
+      : ((Math.max(0, playerFloor - 1)) as 0 | 1 | 2);
+    playerState.floorLevel = nextFloor;
+    setField("playerFloor", nextFloor);
+  };
+
+  const canClimbUp = findClimbableTiles(boatBlueprint).some(
+    (c) =>
+      c.coord.y === playerFloor &&
+      playerFloor < 2 &&
+      Math.hypot(playerState.x - c.localX, playerState.z - c.localZ) <= 1.25
+  );
+
+  const hasBoatHelm = findHelmTile(boatBlueprint) !== null;
 
   const toggleHelm = (e: MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur();
@@ -116,21 +154,8 @@ export default function DriveHUD() {
     }
   };
 
-  const handleCopyLink = async () => {
-    if (!roomId) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set("room", roomId);
-    try {
-      await navigator.clipboard.writeText(url.toString());
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setCopied(false);
-    }
-  };
-
-  const showPrompt = isDriving || nearHelm;
-  const playerCount = Object.keys(players).length;
+  const showHelmPrompt = isDriving || (nearHelm && hasBoatHelm);
+  const showLadderPrompt = !isDriving && nearLadder;
 
   return (
     <div
@@ -142,63 +167,30 @@ export default function DriveHUD() {
         fontFamily: "system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Top-left compact Room Code + 1-click Copy Link */}
-      {mpStatus === "connected" && roomId && (
-        <div
-          style={{
-            position: "absolute",
-            top: 18,
-            left: 18,
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            pointerEvents: "auto",
-            padding: "7px 12px",
-            borderRadius: 999,
-            border: "1px solid rgba(255, 255, 255, 0.2)",
-            background: "rgba(15, 23, 42, 0.62)",
-            backdropFilter: "blur(10px)",
-            color: "#f8fafc",
-            fontSize: 12,
-          }}
-        >
-          <span
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: 999,
-              background: "#4ade80",
-            }}
-          />
-          <span style={{ fontWeight: 700, letterSpacing: "0.06em" }}>
-            {roomId}
-          </span>
-          <span style={{ color: "rgba(203, 213, 225, 0.75)" }}>
-            · {playerCount} aboard
-          </span>
-          <button
-            type="button"
-            onClick={handleCopyLink}
-            style={{
-              marginLeft: 4,
-              padding: "3px 9px",
-              borderRadius: 999,
-              border: "1px solid rgba(255, 255, 255, 0.22)",
-              background: copied
-                ? "rgba(34, 197, 94, 0.3)"
-                : "rgba(255, 255, 255, 0.1)",
-              color: "#f8fafc",
-              fontSize: 11,
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
-            {copied ? "Copied!" : "Copy Link"}
-          </button>
-        </div>
-      )}
+      {/* Top-right quick Builder toggle button (Phase 1 test switcher) */}
+      <button
+        type="button"
+        onClick={toggleBuilder}
+        style={{
+          position: "absolute",
+          top: 18,
+          right: 18,
+          pointerEvents: "auto",
+          padding: "8px 14px",
+          borderRadius: 999,
+          border: "1px solid rgba(255, 255, 255, 0.24)",
+          background: "rgba(15, 23, 42, 0.65)",
+          backdropFilter: "blur(10px)",
+          color: "#f8fafc",
+          fontSize: 12,
+          fontWeight: 600,
+          cursor: "pointer",
+        }}
+      >
+        Builder
+      </button>
 
-      {/* Top-center mode badge & contextual [F] Helm prompt / driver lock */}
+      {/* Top-center mode badge & contextual [F] Helm / Ladder prompts */}
       <div
         style={{
           position: "absolute",
@@ -211,7 +203,30 @@ export default function DriveHUD() {
           pointerEvents: "auto",
         }}
       >
-        {showPrompt &&
+        {showLadderPrompt && (
+          <button
+            type="button"
+            onClick={handleClimbLadder}
+            style={{
+              padding: "10px 18px",
+              borderRadius: 999,
+              border: "1px solid rgba(125, 211, 252, 0.65)",
+              background: "rgba(15, 23, 42, 0.72)",
+              backdropFilter: "blur(10px)",
+              color: "#e0f2fe",
+              fontSize: 14,
+              fontWeight: 600,
+              cursor: "pointer",
+              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
+            }}
+          >
+            {canClimbUp
+              ? "Press [F] to Go Up"
+              : "Press [F] to Go Down"}
+          </button>
+        )}
+
+        {showHelmPrompt &&
           (lockedByOther ? (
             <div
               style={{

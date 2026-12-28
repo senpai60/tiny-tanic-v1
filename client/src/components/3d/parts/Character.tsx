@@ -3,7 +3,18 @@ import type { RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import type * as THREE from "three";
-import { BOAT_DIMS } from "../../../config/boatDimensions";
+import {
+  findClimbableTiles,
+  findHelmTile,
+  FLOOR_Y,
+  floorTopY,
+  getPropCollisionBoxes,
+  getSafeFloorSpawn,
+  getWallCollisionBoxes,
+  isPointOnFloor,
+  TILE_SIZE,
+} from "../../../config/boatBlueprint";
+import type { Box2D } from "../../../config/boatBlueprint";
 import { emitPlayerMove } from "../../../network/socketClient";
 import {
   boatPhysics,
@@ -17,15 +28,10 @@ import { useMultiplayerStore } from "../../../store/useMultiplayerStore";
 import { damp, dampAngle } from "../../../utils/math";
 
 const WALK_SPEED = 2.6;
-const PLAYER_R = BOAT_DIMS.player.radius;
+const PLAYER_R = 0.22;
 const MOVE_SEND_INTERVAL_MS = 50; // ~20Hz outgoing sync
-
-interface Box2D {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-}
+const HELM_INTERACT_RADIUS = 1.65;
+const LADDER_INTERACT_RADIUS = 1.25;
 
 function resolveCircleAABB(
   pos: { x: number; z: number },
@@ -58,44 +64,6 @@ function resolveCircleAABB(
   else if (m === dFront) pos.z = box.minZ - radius;
   else pos.z = box.maxZ + radius;
 }
-
-// Precomputed collision boxes derived from BOAT_DIMS
-const CABIN_LEFT_WALL: Box2D = {
-  minX: -BOAT_DIMS.cabin.width / 2,
-  maxX: -BOAT_DIMS.cabin.innerHalfX,
-  minZ: BOAT_DIMS.cabin.frontZ,
-  maxZ: BOAT_DIMS.cabin.backZ,
-};
-const CABIN_RIGHT_WALL: Box2D = {
-  minX: BOAT_DIMS.cabin.innerHalfX,
-  maxX: BOAT_DIMS.cabin.width / 2,
-  minZ: BOAT_DIMS.cabin.frontZ,
-  maxZ: BOAT_DIMS.cabin.backZ,
-};
-const CABIN_FRONT_WALL: Box2D = {
-  minX: -BOAT_DIMS.cabin.width / 2,
-  maxX: BOAT_DIMS.cabin.width / 2,
-  minZ: BOAT_DIMS.cabin.frontZ,
-  maxZ: BOAT_DIMS.cabin.innerFrontZ,
-};
-const BED_BOX: Box2D = {
-  minX: BOAT_DIMS.bed.centerX - BOAT_DIMS.bed.width / 2,
-  maxX: BOAT_DIMS.bed.centerX + BOAT_DIMS.bed.width / 2,
-  minZ: BOAT_DIMS.bed.centerZ - BOAT_DIMS.bed.length / 2,
-  maxZ: BOAT_DIMS.bed.centerZ + BOAT_DIMS.bed.length / 2,
-};
-const COUNTER_BOX: Box2D = {
-  minX: BOAT_DIMS.counter.centerX - BOAT_DIMS.counter.width / 2,
-  maxX: BOAT_DIMS.counter.centerX + BOAT_DIMS.counter.width / 2,
-  minZ: BOAT_DIMS.counter.centerZ - BOAT_DIMS.counter.length / 2,
-  maxZ: BOAT_DIMS.counter.centerZ + BOAT_DIMS.counter.length / 2,
-};
-const MOTOR_CLAMP_BOX: Box2D = {
-  minX: -0.14,
-  maxX: 0.14,
-  minZ: BOAT_DIMS.helm.motorPos[2] - 0.16,
-  maxZ: BOAT_DIMS.helm.motorPos[2] + 0.06,
-};
 
 export interface StylizedCharacterMeshProps {
   color: string;
@@ -144,7 +112,7 @@ export function StylizedCharacterMesh({
         </mesh>
       </group>
 
-      {/* Cozy capsule torso (player-distinct color) */}
+      {/* Cozy capsule torso */}
       <mesh position={[0, 0.72, 0]}>
         <capsuleGeometry args={[0.2, 0.32, 6, 14]} />
         <meshStandardMaterial color={color} roughness={0.85} />
@@ -180,14 +148,12 @@ export function StylizedCharacterMesh({
         </mesh>
       </group>
 
-      {/* Sphere head (~top of beanie reaches y ≈ 1.52m) */}
+      {/* Sphere head */}
       <group position={[0, 1.24, 0]}>
         <mesh>
           <sphereGeometry args={[0.22, 16, 14]} />
           <meshStandardMaterial color="#f5cba7" roughness={0.8} />
         </mesh>
-
-        {/* Simple cute eyes on the front (-Z) face */}
         <mesh position={[-0.075, 0.02, -0.195]}>
           <sphereGeometry args={[0.026, 8, 8]} />
           <meshStandardMaterial color="#1e293b" roughness={0.3} />
@@ -196,8 +162,6 @@ export function StylizedCharacterMesh({
           <sphereGeometry args={[0.026, 8, 8]} />
           <meshStandardMaterial color="#1e293b" roughness={0.3} />
         </mesh>
-
-        {/* Knitted beanie matching player sweater slightly darkened via cap */}
         <mesh position={[0, 0.07, 0.015]} rotation={[-0.12, 0, 0]}>
           <sphereGeometry args={[0.225, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.54]} />
           <meshStandardMaterial color={color} roughness={0.95} />
@@ -212,8 +176,9 @@ export function StylizedCharacterMesh({
 }
 
 /**
- * Local player character living inside <Boat/>'s local space.
- * Floor is always flat at y = BOAT_DIMS.deck.topY (0.45), regardless of boat bob/yaw.
+ * Local player character inside <Boat/>'s local space.
+ * Dynamically derives walkable floors, walls, props, helm & ladder zones
+ * from boatBlueprint so any custom single or double-decker layout works seamlessly.
  */
 export default function Character() {
   const rootRef = useRef<THREE.Group>(null);
@@ -225,7 +190,7 @@ export default function Character() {
   const bubbleRef = useRef<HTMLDivElement>(null);
   const walkPhaseRef = useRef(0);
   const lastEmitRef = useRef(0);
-  const lastSentRef = useRef({ x: NaN, z: NaN, yaw: NaN, mode: "" });
+  const lastSentRef = useRef({ x: NaN, y: NaN, z: NaN, floor: -1, yaw: NaN, mode: "" });
 
   const selfColor = useMultiplayerStore((state) =>
     state.selfId && state.players[state.selfId]
@@ -237,16 +202,32 @@ export default function Character() {
     const dt = Math.min(delta, 0.05);
     const store = useBoatStore.getState();
     const mp = useMultiplayerStore.getState();
-    const isDriving = store.playerMode === "DRIVING";
+    const bp = store.boatBlueprint;
+    const isBuilder = store.gamePhase === "BOAT_BUILDER";
+    const isDriving = !isBuilder && store.playerMode === "DRIVING";
+    const helm = findHelmTile(bp);
+    const climbables = findClimbableTiles(bp);
 
-    if (isDriving) {
-      playerState.x = damp(playerState.x, BOAT_DIMS.helm.standPos.x, 8, dt);
-      playerState.z = damp(playerState.z, BOAT_DIMS.helm.standPos.z, 8, dt);
+    // Sync local player's floor level smoothly (Floor 0 <-> 1 <-> 2)
+    const targetY = floorTopY(playerState.floorLevel);
+    playerState.y = damp(playerState.y, targetY, 9, dt);
+
+    if (isDriving && helm) {
+      playerState.floorLevel = (helm.coord.y === 2 ? 2 : helm.coord.y === 1 ? 1 : 0) as 0 | 1 | 2;
+      playerState.x = damp(playerState.x, helm.localX, 8, dt);
+      playerState.z = damp(playerState.z, helm.localZ - 0.14, 8, dt);
       playerState.yaw = dampAngle(playerState.yaw, 0, 8, dt);
       playerState.isMoving = false;
-    } else {
+    } else if (!isBuilder) {
       const inputX = getSteerInput();
       const inputZ = -getThrottleInput();
+
+      // Ensure player is on a valid deck tile if a preset swapped underneath them
+      if (!isPointOnFloor(bp, playerState.floorLevel, playerState.x, playerState.z, 0.05)) {
+        const safe = getSafeFloorSpawn(bp, playerState.floorLevel);
+        playerState.x = safe.x;
+        playerState.z = safe.z;
+      }
 
       let moveX = inputX;
       let moveZ = inputZ;
@@ -254,8 +235,17 @@ export default function Character() {
       if (mag > 0) {
         moveX /= mag;
         moveZ /= mag;
-        playerState.x += moveX * WALK_SPEED * dt;
-        playerState.z += moveZ * WALK_SPEED * dt;
+
+        // Slide smoothly along custom floor shapes (check X and Z independently)
+        const nextX = playerState.x + moveX * WALK_SPEED * dt;
+        const nextZ = playerState.z + moveZ * WALK_SPEED * dt;
+        if (isPointOnFloor(bp, playerState.floorLevel, nextX, playerState.z)) {
+          playerState.x = nextX;
+        }
+        if (isPointOnFloor(bp, playerState.floorLevel, playerState.x, nextZ)) {
+          playerState.z = nextZ;
+        }
+
         const targetYaw = Math.atan2(-moveX, -moveZ);
         playerState.yaw = dampAngle(playerState.yaw, targetYaw, 10, dt);
         playerState.isMoving = true;
@@ -263,43 +253,65 @@ export default function Character() {
         playerState.isMoving = false;
       }
 
-      const maxX = BOAT_DIMS.deck.width / 2 - PLAYER_R;
-      const maxZ = BOAT_DIMS.deck.length / 2 - PLAYER_R;
-      playerState.x = Math.max(-maxX, Math.min(maxX, playerState.x));
-      playerState.z = Math.max(-maxZ, Math.min(maxZ, playerState.z));
-
-      if (store.parts.cabin) {
-        resolveCircleAABB(playerState, PLAYER_R, CABIN_LEFT_WALL);
-        resolveCircleAABB(playerState, PLAYER_R, CABIN_RIGHT_WALL);
-        resolveCircleAABB(playerState, PLAYER_R, CABIN_FRONT_WALL);
-        if (store.props.bed) {
-          resolveCircleAABB(playerState, PLAYER_R, BED_BOX);
-        }
-        resolveCircleAABB(playerState, PLAYER_R, COUNTER_BOX);
+      // Resolve collisions with walls & solid furniture on current floor
+      const wallBoxes = getWallCollisionBoxes(bp, playerState.floorLevel);
+      for (const box of wallBoxes) {
+        resolveCircleAABB(playerState, PLAYER_R, box);
       }
-      resolveCircleAABB(playerState, PLAYER_R, MOTOR_CLAMP_BOX);
-
-      playerState.x = Math.max(-maxX, Math.min(maxX, playerState.x));
-      playerState.z = Math.max(-maxZ, Math.min(maxZ, playerState.z));
+      const propBoxes = getPropCollisionBoxes(bp, playerState.floorLevel);
+      for (const box of propBoxes) {
+        resolveCircleAABB(playerState, PLAYER_R, box);
+      }
+    } else {
+      playerState.isMoving = false;
     }
 
-    // Proximity check to rear trolling motor helm (update store ONLY on change)
-    const helmDx = playerState.x - BOAT_DIMS.helm.motorPos[0];
-    const helmDz = playerState.z - BOAT_DIMS.helm.motorPos[2];
+    // Proximity checks (measure against BOTH helm tile center and motor edge; update Zustand on change)
     const nextNearHelm =
-      Math.hypot(helmDx, helmDz) <= BOAT_DIMS.helm.interactRadius;
+      !isBuilder &&
+      helm !== null &&
+      helm.coord.y === playerState.floorLevel &&
+      Math.min(
+        Math.hypot(playerState.x - helm.localX, playerState.z - helm.localZ),
+        Math.hypot(
+          playerState.x - helm.localX,
+          playerState.z - (helm.localZ + TILE_SIZE / 2)
+        )
+      ) <= HELM_INTERACT_RADIUS;
+
+    const nextNearLadder =
+      !isBuilder &&
+      !isDriving &&
+      climbables.some(
+        (c) =>
+          (c.coord.y === playerState.floorLevel ||
+            c.coord.y === playerState.floorLevel - 1) &&
+          Math.hypot(playerState.x - c.localX, playerState.z - c.localZ) <=
+            LADDER_INTERACT_RADIUS
+      );
+
     playerState.nearHelm = nextNearHelm;
+    playerState.nearLadder = nextNearLadder;
+
     if (nextNearHelm !== store.nearHelm) {
       store.setField("nearHelm", nextNearHelm);
     }
+    if (nextNearLadder !== store.nearLadder) {
+      store.setField("nearLadder", nextNearLadder);
+    }
+    if (playerState.floorLevel !== store.playerFloor) {
+      store.setField("playerFloor", playerState.floorLevel);
+    }
 
-    // Throttled ~20Hz outgoing player:move sync (zero React re-renders)
+    // Throttled ~20Hz outgoing player:move sync (includes localY + floorLevel)
     if (mp.status === "connected" && mp.roomId) {
       const now = performance.now();
       const prev = lastSentRef.current;
       const changed =
         Math.abs(playerState.x - prev.x) > 0.004 ||
+        Math.abs(playerState.y - prev.y) > 0.01 ||
         Math.abs(playerState.z - prev.z) > 0.004 ||
+        playerState.floorLevel !== prev.floor ||
         Math.abs(playerState.yaw - prev.yaw) > 0.01 ||
         store.playerMode !== prev.mode;
       if (
@@ -308,19 +320,23 @@ export default function Character() {
       ) {
         lastEmitRef.current = now;
         prev.x = playerState.x;
+        prev.y = playerState.y;
         prev.z = playerState.z;
+        prev.floor = playerState.floorLevel;
         prev.yaw = playerState.yaw;
         prev.mode = store.playerMode;
         emitPlayerMove({
           localX: playerState.x,
+          localY: playerState.y,
           localZ: playerState.z,
+          floorLevel: playerState.floorLevel,
           rotY: playerState.yaw,
           state: store.playerMode,
         });
       }
     }
 
-    // Update 5-second local speech bubble directly via DOM ref
+    // 5-second local speech bubble via DOM ref
     if (bubbleRef.current && mp.selfId) {
       const bubble = chatBubblesRef.get(mp.selfId);
       if (bubble && performance.now() < bubble.expiresAt) {
@@ -332,11 +348,7 @@ export default function Character() {
     }
 
     if (rootRef.current) {
-      rootRef.current.position.set(
-        playerState.x,
-        BOAT_DIMS.deck.topY,
-        playerState.z
-      );
+      rootRef.current.position.set(playerState.x, playerState.y, playerState.z);
       rootRef.current.rotation.y = playerState.yaw;
     }
 
@@ -367,14 +379,7 @@ export default function Character() {
   });
 
   return (
-    <group
-      ref={rootRef}
-      position={[
-        BOAT_DIMS.player.spawnPos.x,
-        BOAT_DIMS.deck.topY,
-        BOAT_DIMS.player.spawnPos.z,
-      ]}
-    >
+    <group ref={rootRef} position={[0, FLOOR_Y[0], 1.4]}>
       <StylizedCharacterMesh
         color={selfColor}
         bodyRef={bodyRef}

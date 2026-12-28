@@ -4,6 +4,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import type { ComponentRef } from "react";
 import * as THREE from "three";
 import { boatPhysics } from "../../store/boatInput";
+import { useBuilderToolStore } from "../../store/builderToolState";
 import { useBoatStore } from "../../store/useBoatStore";
 import Boat from "./Boat";
 import World from "./World";
@@ -15,7 +16,11 @@ const HELM_LOOK_Y = 1.62;
 const HELM_LOOK_Z = -4.5;
 
 function CameraRig() {
-  const isDriving = useBoatStore((state) => state.playerMode === "DRIVING");
+  const gamePhase = useBoatStore((state) => state.gamePhase);
+  const isDriving = useBoatStore(
+    (state) => state.gamePhase === "RIVER_VOYAGE" && state.playerMode === "DRIVING"
+  );
+  const isDraggingWindow = useBuilderToolStore((state) => state.isDraggingWindow);
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const swayRef = useRef(0);
   const { camera } = useThree();
@@ -23,17 +28,24 @@ function CameraRig() {
   const desiredLook = useMemo(() => new THREE.Vector3(), []);
   const lookTarget = useMemo(() => new THREE.Vector3(0, 1.35, -0.3), []);
 
-  // Re-center free OrbitControls right on the boat when leaving helm
+  // Re-center OrbitControls on the boat when leaving helm or switching into Builder
   useEffect(() => {
     if (!isDriving && controlsRef.current) {
       swayRef.current = 0;
-      controlsRef.current.target.set(0, 1.35, -0.3);
+      const targetY = gamePhase === "BOAT_BUILDER" ? 1.8 : 1.35;
+      controlsRef.current.target.set(0, targetY, 0);
+      if (gamePhase === "BOAT_BUILDER") {
+        camera.position.set(7.6, 5.6, 8.8);
+      }
       controlsRef.current.update();
     }
-  }, [isDriving]);
+  }, [isDriving, gamePhase, camera]);
 
   useFrame((_, delta) => {
-    if (useBoatStore.getState().playerMode !== "DRIVING") return;
+    const store = useBoatStore.getState();
+    if (store.gamePhase !== "RIVER_VOYAGE" || store.playerMode !== "DRIVING") {
+      return;
+    }
     const dt = Math.min(delta, 0.05);
 
     // Subtle damped left-right camera sway while keeping the exact helm framing
@@ -65,7 +77,7 @@ function CameraRig() {
   return (
     <OrbitControls
       ref={controlsRef}
-      enabled={!isDriving}
+      enabled={!isDriving && !isDraggingWindow}
       target={[0, 1.35, -0.3]}
       maxPolarAngle={Math.PI / 2 - 0.05}
       minDistance={3.0}

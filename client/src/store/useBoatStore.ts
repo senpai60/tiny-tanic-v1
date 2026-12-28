@@ -1,10 +1,22 @@
 import { create } from "zustand";
+import {
+  cloneBlueprint,
+  createStarterBasePreset,
+  isTileEmpty,
+  tileKey,
+} from "../config/boatBlueprint";
+import type {
+  BlueprintTile,
+  BoatBlueprint,
+  BoatWindow,
+} from "../config/boatBlueprint";
 
 export type WorldMap = "canyon" | "waterfall" | "night_lake";
 export type TimeOfDay = "day" | "sunset" | "night";
 export type RoofStyle = "flat" | "curved";
 export type WindowStyle = "square" | "round";
 export type PlayerMode = "ROAMING" | "DRIVING";
+export type GamePhase = "BOAT_BUILDER" | "RIVER_VOYAGE";
 
 export interface BoatParts {
   cabin: boolean;
@@ -21,21 +33,30 @@ export interface BoatProps {
 }
 
 export interface BoatState {
-  // World state
+  // Phase & world state
+  gamePhase: GamePhase;
   map: WorldMap;
   timeOfDay: TimeOfDay;
 
-  // Boat customization state
+  // Dynamic snap-grid blueprint
+  boatBlueprint: BoatBlueprint;
+
+  // Legacy/convenience boat metadata (kept synced with boatBlueprint)
   boatName: string;
   woodColor: string;
   parts: BoatParts;
   props: BoatProps;
   isCooking: boolean;
 
-  // Driving / player mode state (slow UI state; 60fps input/physics lives in boatInput.ts)
+  // Builder UI slow state (0..2 = Floor 1, Floor 2, Floor 3)
+  builderFloor: 0 | 1 | 2;
+
+  // Driving / player mode slow state (60fps lives in boatInput.ts)
   playerMode: PlayerMode;
   isDriving: boolean;
   nearHelm: boolean;
+  nearLadder: boolean;
+  playerFloor: 0 | 1 | 2;
   currentChunkIndex: number;
   autoTurningToast: string | null;
 }
@@ -43,6 +64,17 @@ export interface BoatState {
 export interface BoatActions {
   setField: <K extends keyof BoatState>(key: K, value: BoatState[K]) => void;
   setPlayerMode: (mode: PlayerMode) => void;
+  setBlueprint: (blueprint: BoatBlueprint) => void;
+  updateBlueprintTile: (
+    x: number,
+    y: number,
+    z: number,
+    patch: Partial<BlueprintTile>
+  ) => void;
+  setBlueprintMeta: (patch: { name?: string; woodColor?: string }) => void;
+  addWindow: (win: BoatWindow) => void;
+  updateWindow: (id: string, patch: Partial<BoatWindow>) => void;
+  removeWindow: (id: string) => void;
   togglePart: {
     <K extends keyof BoatParts>(partKey: K, value: BoatParts[K]): void;
     (partKey: "cabin" | "solarPanel"): void;
@@ -53,14 +85,16 @@ export interface BoatActions {
 
 export type BoatStore = BoatState & BoatActions;
 
+const INITIAL_BLUEPRINT = createStarterBasePreset();
+
 export const useBoatStore = create<BoatStore>()((set) => ({
-  // World state
+  gamePhase: "BOAT_BUILDER",
   map: "canyon",
   timeOfDay: "sunset",
 
-  // Boat customization state
-  boatName: "Tiny Tanic",
-  woodColor: "#a0522d",
+  boatBlueprint: INITIAL_BLUEPRINT,
+  boatName: INITIAL_BLUEPRINT.name,
+  woodColor: INITIAL_BLUEPRINT.woodColor,
   parts: {
     cabin: true,
     roofStyle: "curved",
@@ -74,35 +108,96 @@ export const useBoatStore = create<BoatStore>()((set) => ({
     bed: true,
   },
   isCooking: true,
+
+  builderFloor: 0,
+
   playerMode: "ROAMING",
   isDriving: false,
   nearHelm: false,
+  nearLadder: false,
+  playerFloor: 0,
   currentChunkIndex: 0,
   autoTurningToast: null,
 
-  // Actions (Inhi ko baad me Socket.io se emit karenge)
   setField: (key, value) =>
     set({ [key]: value } as Pick<BoatState, typeof key>),
   setPlayerMode: (mode) =>
     set({ playerMode: mode, isDriving: mode === "DRIVING" }),
+
+  setBlueprint: (blueprint) => {
+    const next = cloneBlueprint(blueprint);
+    set({
+      boatBlueprint: next,
+      boatName: next.name,
+      woodColor: next.woodColor,
+    });
+  },
+
+  updateBlueprintTile: (x, y, z, patch) =>
+    set((state) => {
+      const next = cloneBlueprint(state.boatBlueprint);
+      const key = tileKey(x, y, z);
+      const prev = next.tiles[key] ?? { floor: false };
+      const merged: BlueprintTile = { ...prev, ...patch };
+      if (isTileEmpty(merged)) {
+        delete next.tiles[key];
+      } else {
+        next.tiles[key] = merged;
+      }
+      return { boatBlueprint: next };
+    }),
+
+  setBlueprintMeta: (patch) =>
+    set((state) => {
+      const next = cloneBlueprint(state.boatBlueprint);
+      if (patch.name !== undefined) next.name = patch.name;
+      if (patch.woodColor !== undefined) next.woodColor = patch.woodColor;
+      return {
+        boatBlueprint: next,
+        boatName: next.name,
+        woodColor: next.woodColor,
+      };
+    }),
+
+  addWindow: (win) =>
+    set((state) => {
+      const next = cloneBlueprint(state.boatBlueprint);
+      next.windows.push({ ...win });
+      return { boatBlueprint: next };
+    }),
+
+  updateWindow: (id, patch) =>
+    set((state) => {
+      const next = cloneBlueprint(state.boatBlueprint);
+      next.windows = next.windows.map((w) =>
+        w.id === id ? { ...w, ...patch } : w
+      );
+      return { boatBlueprint: next };
+    }),
+
+  removeWindow: (id) =>
+    set((state) => {
+      const next = cloneBlueprint(state.boatBlueprint);
+      next.windows = next.windows.filter((w) => w.id !== id);
+      return { boatBlueprint: next };
+    }),
+
   togglePart: <K extends keyof BoatParts>(partKey: K, value?: BoatParts[K]) =>
     set((state) => {
       if (value !== undefined) {
         return { parts: { ...state.parts, [partKey]: value } };
       }
-
       if (partKey === "cabin" || partKey === "solarPanel") {
         return { parts: { ...state.parts, [partKey]: !state.parts[partKey] } };
       }
-
       return state;
     }),
+
   toggleProp: (propKey) =>
     set((state) => ({
       props: { ...state.props, [propKey]: !state.props[propKey] },
     })),
 
-  // Multiplayer sync ke liye ready hook
   applyRemoteState: (remoteState) =>
     set((state) => ({ ...state, ...remoteState })),
 }));

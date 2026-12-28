@@ -42,6 +42,8 @@ function applyRoomBoatState(boatState: RoomBoatState): void {
   mp.setDriverId(boatState.driverId);
 
   boat.applyRemoteState({
+    gamePhase: boatState.gamePhase ?? boat.gamePhase,
+    boatBlueprint: boatState.boatBlueprint ?? boat.boatBlueprint,
     woodColor: boatState.woodColor,
     boatName: boatState.boatName,
     timeOfDay: boatState.timeOfDay,
@@ -95,7 +97,9 @@ function ensureSocket(): Socket {
         if (!remotePlayersRef.has(id)) {
           remotePlayersRef.set(id, {
             localX: p.localX,
+            localY: p.localY ?? 0.45,
             localZ: p.localZ,
+            floorLevel: p.floorLevel ?? 0,
             rotY: p.rotY,
             state: p.state,
           });
@@ -112,14 +116,18 @@ function ensureSocket(): Socket {
       (payload: {
         id: string;
         localX: number;
+        localY?: number;
         localZ: number;
+        floorLevel?: 0 | 1 | 2;
         rotY: number;
         state: PlayerMode;
       }) => {
         if (payload.id === useMultiplayerStore.getState().selfId) return;
         remotePlayersRef.set(payload.id, {
           localX: payload.localX,
+          localY: payload.localY ?? 0.45,
           localZ: payload.localZ,
+          floorLevel: payload.floorLevel ?? 0,
           rotY: payload.rotY,
           state: payload.state,
         });
@@ -215,7 +223,9 @@ export async function joinRoom(
           const self = res.room.players[res.selfId];
           if (self) {
             playerState.x = self.localX;
+            playerState.y = self.localY ?? 0.45;
             playerState.z = self.localZ;
+            playerState.floorLevel = self.floorLevel ?? 0;
             playerState.yaw = self.rotY;
           }
 
@@ -235,7 +245,9 @@ export async function joinRoom(
             if (id === res.selfId) continue;
             remotePlayersRef.set(id, {
               localX: p.localX,
+              localY: p.localY ?? 0.45,
               localZ: p.localZ,
+              floorLevel: p.floorLevel ?? 0,
               rotY: p.rotY,
               state: p.state,
             });
@@ -288,7 +300,9 @@ export function emitStatePatch(patch: Partial<RoomBoatState>): void {
 
 export function emitPlayerMove(payload: {
   localX: number;
+  localY: number;
   localZ: number;
+  floorLevel: 0 | 1 | 2;
   rotY: number;
   state: PlayerMode;
 }): void {

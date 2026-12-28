@@ -1,23 +1,28 @@
-import type { PlayerMode, TimeOfDay } from "./useBoatStore";
+import type { BoatBlueprint } from "../config/boatBlueprint";
+import type { GamePhase, PlayerMode, TimeOfDay } from "./useBoatStore";
 
 export interface PlayerSnapshot {
   id: string;
   name: string;
   color: string;
   localX: number;
+  localY: number;
   localZ: number;
+  floorLevel: 0 | 1 | 2;
   rotY: number;
   state: PlayerMode;
 }
 
 export interface RoomBoatState {
   driverId: string | null;
+  gamePhase?: GamePhase;
   woodColor: string;
   boatName: string;
   timeOfDay: TimeOfDay;
   isCooking: boolean;
   lightOn: boolean;
   currentChunkIndex?: number;
+  boatBlueprint?: BoatBlueprint;
 }
 
 export interface BoatTransformPayload {
@@ -38,7 +43,9 @@ export interface ChatMessage {
 
 export interface RemotePlayerMotion {
   localX: number;
+  localY: number;
   localZ: number;
+  floorLevel: 0 | 1 | 2;
   rotY: number;
   state: PlayerMode;
 }

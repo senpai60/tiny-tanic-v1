@@ -1,0 +1,676 @@
+import {
+  BOAT_PRESETS,
+  getSafeFloorSpawn,
+  hasHelm,
+  parseTileKey,
+  WOOD_SWATCHES,
+} from "../../config/boatBlueprint";
+import type { BoatBlueprint, BoatWindow } from "../../config/boatBlueprint";
+import { emitStatePatch } from "../../network/socketClient";
+import { boatPhysics, playerState, resetBoatInput } from "../../store/boatInput";
+import { useBuilderToolStore } from "../../store/builderToolState";
+import type { BuilderTab, BuilderTool } from "../../store/builderToolState";
+import { remoteBoatRef } from "../../store/multiplayerState";
+import { useBoatStore } from "../../store/useBoatStore";
+import { useMultiplayerStore } from "../../store/useMultiplayerStore";
+
+const TABS: Array<{ id: BuilderTab; label: string }> = [
+  { id: "structure", label: "Structure" },
+  { id: "windows", label: "Windows" },
+  { id: "props", label: "Props" },
+  { id: "presets", label: "Presets" },
+  { id: "style", label: "Style" },
+  { id: "delete", label: "Delete" },
+];
+
+const STRUCTURE_TOOLS: Array<{ id: BuilderTool; label: string }> = [
+  { id: "floor", label: "Deck / Floor" },
+  { id: "wall_solid", label: "Solid Wall" },
+  { id: "roof_flat", label: "Flat Roof" },
+  { id: "roof_curved", label: "Curved Roof" },
+];
+
+const PROP_TOOLS: Array<{ id: BuilderTool; label: string }> = [
+  { id: "helm", label: "Helm" },
+  { id: "stairs", label: "Stairs" },
+  { id: "ladder", label: "Ladder" },
+  { id: "bed", label: "Bed" },
+  { id: "stove", label: "Stove" },
+  { id: "lantern", label: "Lantern" },
+];
+
+const chipStyle = (active: boolean, danger = false) => ({
+  padding: "7px 12px",
+  borderRadius: 11,
+  border: active
+    ? danger
+      ? "1px solid rgba(248, 113, 113, 0.85)"
+      : "1px solid rgba(74, 222, 128, 0.75)"
+    : "1px solid rgba(255, 255, 255, 0.16)",
+  background: active
+    ? danger
+      ? "rgba(185, 28, 28, 0.68)"
+      : "rgba(42, 157, 143, 0.72)"
+    : "rgba(30, 41, 59, 0.72)",
+  color: "#f8fafc",
+  fontSize: 12,
+  fontWeight: 600,
+  cursor: "pointer",
+  whiteSpace: "nowrap" as const,
+});
+
+function SliderControl({
+  label,
+  value,
+  min,
+  max,
+  step = 0.05,
+  suffix = "",
+  format,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  suffix?: string;
+  format?: (v: number) => string;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <label
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 6,
+        fontSize: 11,
+        color: "rgba(226, 232, 240, 0.9)",
+        whiteSpace: "nowrap",
+      }}
+    >
+      <span>{label}</span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        style={{ width: 76, accentColor: "#38bdf8", cursor: "pointer" }}
+      />
+      <span style={{ fontVariantNumeric: "tabular-nums", minWidth: 36 }}>
+        {format ? format(value) : `${value.toFixed(2)}${suffix}`}
+      </span>
+    </label>
+  );
+}
+
+export default function BuilderToolbar() {
+  const gamePhase = useBoatStore((state) => state.gamePhase);
+  const builderFloor = useBoatStore((state) => state.builderFloor);
+  const boatBlueprint = useBoatStore((state) => state.boatBlueprint);
+  const setField = useBoatStore((state) => state.setField);
+  const setBlueprint = useBoatStore((state) => state.setBlueprint);
+  const setBlueprintMeta = useBoatStore((state) => state.setBlueprintMeta);
+  const updateBlueprintTile = useBoatStore((state) => state.updateBlueprintTile);
+  const updateWindow = useBoatStore((state) => state.updateWindow);
+  const removeWindow = useBoatStore((state) => state.removeWindow);
+  const setPlayerMode = useBoatStore((state) => state.setPlayerMode);
+
+  const hasEntered = useMultiplayerStore((state) => state.hasEntered);
+
+  const activeTab = useBuilderToolStore((state) => state.activeTab);
+  const activeTool = useBuilderToolStore((state) => state.activeTool);
+  const wallWidthScale = useBuilderToolStore((state) => state.wallWidthScale);
+  const wallHeightScale = useBuilderToolStore((state) => state.wallHeightScale);
+  const windowShape = useBuilderToolStore((state) => state.windowShape);
+  const selectedWindowId = useBuilderToolStore((state) => state.selectedWindowId);
+  const launchError = useBuilderToolStore((state) => state.launchError);
+  const setTab = useBuilderToolStore((state) => state.setTab);
+  const setTool = useBuilderToolStore((state) => state.setTool);
+  const setWallParams = useBuilderToolStore((state) => state.setWallParams);
+  const setWindowShape = useBuilderToolStore((state) => state.setWindowShape);
+  const setSelectedWindowId = useBuilderToolStore((state) => state.setSelectedWindowId);
+  const setLaunchError = useBuilderToolStore((state) => state.setLaunchError);
+
+  if (!hasEntered || gamePhase !== "BOAT_BUILDER") return null;
+
+  const selectedWindow =
+    selectedWindowId
+      ? boatBlueprint.windows.find((w) => w.id === selectedWindowId) ?? null
+      : null;
+
+  const broadcastBlueprint = (bp: BoatBlueprint) => {
+    emitStatePatch({ boatBlueprint: bp });
+  };
+
+  const patchSelectedWindow = (patch: Partial<BoatWindow>) => {
+    if (!selectedWindow) return;
+    updateWindow(selectedWindow.id, patch);
+    broadcastBlueprint(useBoatStore.getState().boatBlueprint);
+  };
+
+  const handleLoadPreset = (factory: () => BoatBlueprint) => {
+    const bp = factory();
+    setBlueprint(bp);
+    setSelectedWindowId(null);
+    setLaunchError(null);
+    broadcastBlueprint(bp);
+  };
+
+  const handleTabClick = (tab: BuilderTab) => {
+    setTab(tab);
+    if (tab === "delete") setTool("delete");
+    else if (tab === "windows") setTool("window");
+    else if (tab === "structure") setTool("floor");
+    else if (tab === "props") setTool("helm");
+  };
+
+  const handleSelectFloor = (floor: 0 | 1 | 2) => {
+    setField("builderFloor", floor);
+    // If switching to an empty upper floor, jump straight to Deck / Floor tool so
+    // the snap-grid immediately appears ready for building (never hidden by Windows tab!).
+    const hasFloorHere = Object.entries(boatBlueprint.tiles).some(([k, t]) => {
+      const c = parseTileKey(k);
+      return c && c.y === floor && t.floor;
+    });
+    if (!hasFloorHere || activeTool === "window") {
+      setTab("structure");
+      setTool("floor");
+    }
+  };
+
+  const handleCopyFloorAbove = () => {
+    if (builderFloor === 0) return;
+    const prevFloor = builderFloor - 1;
+    let added = 0;
+    for (const [k, t] of Object.entries(boatBlueprint.tiles)) {
+      const c = parseTileKey(k);
+      if (!c || c.y !== prevFloor || !t.floor) continue;
+      updateBlueprintTile(c.x, builderFloor, c.z, { floor: true });
+      added++;
+    }
+    if (added > 0) {
+      broadcastBlueprint(useBoatStore.getState().boatBlueprint);
+    }
+  };
+
+  const handleLaunch = () => {
+    if (!hasHelm(boatBlueprint)) {
+      setLaunchError("Place a Helm prop first so you can drive the boat!");
+      setTab("props");
+      setTool("helm");
+      return;
+    }
+
+    // Clear any focused inputs / active window drags so WASD & [F] work immediately!
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    window.focus();
+    useBuilderToolStore.getState().setDraggingWindow(false);
+
+    resetBoatInput();
+    boatPhysics.worldX = 0;
+    boatPhysics.worldZ = 0;
+    boatPhysics.yaw = 0;
+    boatPhysics.speed = 0;
+    boatPhysics.vx = 0;
+    boatPhysics.vz = 0;
+    boatPhysics.angularVel = 0;
+    boatPhysics.rudderAngle = 0;
+    remoteBoatRef.x = 0;
+    remoteBoatRef.z = 0;
+    remoteBoatRef.rotY = 0;
+    remoteBoatRef.speed = 0;
+
+    const spawn = getSafeFloorSpawn(boatBlueprint, 0);
+    playerState.x = spawn.x;
+    playerState.z = spawn.z;
+    playerState.floorLevel = 0;
+    playerState.y = 0.45;
+    playerState.yaw = 0;
+    playerState.nearHelm = false;
+    playerState.nearLadder = false;
+
+    setSelectedWindowId(null);
+    setLaunchError(null);
+    setPlayerMode("ROAMING");
+    setField("nearHelm", false);
+    setField("nearLadder", false);
+    setField("playerFloor", 0);
+    setField("currentChunkIndex", 0);
+    setField("autoTurningToast", null);
+    setField("gamePhase", "RIVER_VOYAGE");
+    emitStatePatch({
+      gamePhase: "RIVER_VOYAGE",
+      driverId: null,
+      currentChunkIndex: 0,
+    });
+  };
+
+  const showWallSliders = activeTab === "structure" && activeTool === "wall_solid";
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        pointerEvents: "none",
+        zIndex: 25,
+        fontFamily: "system-ui, -apple-system, sans-serif",
+      }}
+    >
+      {/* Top-center Floor Switcher & Launch button */}
+      <div
+        style={{
+          position: "absolute",
+          top: 18,
+          left: "50%",
+          transform: "translateX(-50%)",
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          pointerEvents: "auto",
+          flexWrap: "wrap",
+          justifyContent: "center",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            padding: 4,
+            borderRadius: 999,
+            background: "rgba(15, 23, 42, 0.72)",
+            border: "1px solid rgba(255, 255, 255, 0.16)",
+            backdropFilter: "blur(12px)",
+            gap: 4,
+          }}
+        >
+          {([0, 1, 2] as const).map((floor) => (
+            <button
+              key={floor}
+              type="button"
+              onClick={() => handleSelectFloor(floor)}
+              style={{
+                padding: "7px 13px",
+                borderRadius: 999,
+                border: "none",
+                background:
+                  builderFloor === floor
+                    ? "rgba(42, 157, 143, 0.85)"
+                    : "transparent",
+                color: "#f8fafc",
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Floor {floor + 1}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleLaunch}
+          style={{
+            padding: "10px 20px",
+            borderRadius: 999,
+            border: "1px solid rgba(251, 191, 36, 0.7)",
+            background: "rgba(217, 119, 6, 0.86)",
+            backdropFilter: "blur(12px)",
+            color: "#fff",
+            fontSize: 14,
+            fontWeight: 700,
+            letterSpacing: "0.02em",
+            cursor: "pointer",
+            boxShadow: "0 8px 24px rgba(0, 0, 0, 0.32)",
+          }}
+        >
+          Launch Boat →
+        </button>
+      </div>
+
+      {launchError && (
+        <div
+          style={{
+            position: "absolute",
+            top: 72,
+            left: "50%",
+            transform: "translateX(-50%)",
+            padding: "8px 16px",
+            borderRadius: 999,
+            background: "rgba(153, 27, 27, 0.88)",
+            border: "1px solid rgba(248, 113, 113, 0.65)",
+            color: "#fecaca",
+            fontSize: 13,
+            fontWeight: 600,
+          }}
+        >
+          {launchError}
+        </div>
+      )}
+
+      {/* Bottom dark-glass Builder Toolbar */}
+      <div
+        style={{
+          position: "absolute",
+          left: "50%",
+          bottom: 16,
+          transform: "translateX(-50%)",
+          width: "min(780px, calc(100vw - 24px))",
+          padding: "10px 14px",
+          borderRadius: 18,
+          background: "rgba(15, 23, 42, 0.86)",
+          border: "1px solid rgba(255, 255, 255, 0.16)",
+          backdropFilter: "blur(14px)",
+          boxShadow: "0 16px 40px rgba(0, 0, 0, 0.45)",
+          pointerEvents: "auto",
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+          color: "#f8fafc",
+          boxSizing: "border-box",
+        }}
+      >
+        {/* Mode Tabs */}
+        <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+          {TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleTabClick(tab.id)}
+                style={{
+                  padding: "5px 10px",
+                  borderRadius: 9,
+                  border: "none",
+                  background: active
+                    ? tab.id === "delete"
+                      ? "rgba(220, 38, 38, 0.78)"
+                      : tab.id === "windows"
+                        ? "rgba(14, 165, 233, 0.78)"
+                        : "rgba(255, 255, 255, 0.18)"
+                    : "transparent",
+                  color: active ? "#fff" : "rgba(203, 213, 225, 0.82)",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+          <div
+            style={{
+              marginLeft: "auto",
+              fontSize: 11,
+              color: "rgba(148, 163, 184, 0.88)",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {activeTab === "windows"
+              ? "Click any wall to add · Drag window to move"
+              : "Click blue outer grid to expand"}
+          </div>
+        </div>
+
+        {/* Active Tab Tool Strip */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+          }}
+        >
+          {activeTab === "structure" && (
+            <>
+              {STRUCTURE_TOOLS.map((tool) => (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => setTool(tool.id)}
+                  style={chipStyle(activeTool === tool.id)}
+                >
+                  {tool.label}
+                </button>
+              ))}
+              {builderFloor > 0 && (
+                <button
+                  type="button"
+                  onClick={handleCopyFloorAbove}
+                  style={{
+                    ...chipStyle(false),
+                    border: "1px solid rgba(56, 189, 248, 0.55)",
+                    background: "rgba(14, 116, 144, 0.45)",
+                  }}
+                >
+                  + Fill Floor {builderFloor + 1}
+                </button>
+              )}
+            </>
+          )}
+
+          {activeTab === "windows" && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setWindowShape("rect");
+                  setTool("window");
+                  if (selectedWindow) patchSelectedWindow({ shape: "rect" });
+                }}
+                style={chipStyle(
+                  selectedWindow ? selectedWindow.shape === "rect" : windowShape === "rect"
+                )}
+              >
+                ▭ Rectangle / Square
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWindowShape("circle");
+                  setTool("window");
+                  if (selectedWindow) patchSelectedWindow({ shape: "circle" });
+                }}
+                style={chipStyle(
+                  selectedWindow
+                    ? selectedWindow.shape === "circle"
+                    : windowShape === "circle"
+                )}
+              >
+                ◯ Circular
+              </button>
+              {selectedWindow && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    removeWindow(selectedWindow.id);
+                    setSelectedWindowId(null);
+                    broadcastBlueprint(useBoatStore.getState().boatBlueprint);
+                  }}
+                  style={{ ...chipStyle(true, true), marginLeft: "auto" }}
+                >
+                  Remove Window
+                </button>
+              )}
+            </>
+          )}
+
+          {activeTab === "props" &&
+            PROP_TOOLS.map((tool) => (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => setTool(tool.id)}
+                style={chipStyle(activeTool === tool.id)}
+              >
+                {tool.label}
+              </button>
+            ))}
+
+          {activeTab === "presets" &&
+            BOAT_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleLoadPreset(preset.create)}
+                style={chipStyle(boatBlueprint.name === preset.label)}
+              >
+                {preset.label}
+              </button>
+            ))}
+
+          {activeTab === "style" && (
+            <>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                {WOOD_SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    aria-label={`Wood color ${hex}`}
+                    onClick={() => {
+                      setBlueprintMeta({ woodColor: hex });
+                      broadcastBlueprint(useBoatStore.getState().boatBlueprint);
+                    }}
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 999,
+                      border:
+                        boatBlueprint.woodColor === hex
+                          ? "2px solid #f8fafc"
+                          : "1px solid rgba(255,255,255,0.25)",
+                      background: hex,
+                      cursor: "pointer",
+                    }}
+                  />
+                ))}
+              </div>
+              <input
+                type="text"
+                value={boatBlueprint.name}
+                maxLength={24}
+                onChange={(e) => {
+                  setBlueprintMeta({ name: e.target.value });
+                  broadcastBlueprint(useBoatStore.getState().boatBlueprint);
+                }}
+                placeholder="Boat Name"
+                style={{
+                  marginLeft: 8,
+                  flex: 1,
+                  minWidth: 160,
+                  padding: "7px 12px",
+                  borderRadius: 10,
+                  border: "1px solid rgba(255,255,255,0.2)",
+                  background: "rgba(2,6,23,0.6)",
+                  color: "#f8fafc",
+                  fontSize: 13,
+                  outline: "none",
+                }}
+              />
+            </>
+          )}
+
+          {activeTab === "delete" && (
+            <button
+              type="button"
+              onClick={() => setTool("delete")}
+              style={chipStyle(activeTool === "delete", true)}
+            >
+              Delete Tool (Window / Prop / Wall / Roof / Deck)
+            </button>
+          )}
+        </div>
+
+        {/* Selected Window Live Resize & Position Sliders (extend across multiple walls!) */}
+        {activeTab === "windows" && selectedWindow && (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 14,
+              paddingTop: 6,
+              borderTop: "1px solid rgba(255, 255, 255, 0.12)",
+            }}
+          >
+            <SliderControl
+              label="Width"
+              value={selectedWindow.width}
+              min={0.4}
+              max={6.0}
+              step={0.05}
+              suffix="m"
+              onChange={(width) => patchSelectedWindow({ width })}
+            />
+            <SliderControl
+              label="Height"
+              value={selectedWindow.height}
+              min={0.35}
+              max={1.85}
+              step={0.05}
+              suffix="m"
+              onChange={(height) => patchSelectedWindow({ height })}
+            />
+            <SliderControl
+              label="Slide Along"
+              value={selectedWindow.offset}
+              min={-4.0}
+              max={4.0}
+              step={0.05}
+              suffix="m"
+              onChange={(offset) => patchSelectedWindow({ offset })}
+            />
+            <SliderControl
+              label="Elevation"
+              value={selectedWindow.centerY}
+              min={0.35}
+              max={1.85}
+              step={0.05}
+              suffix="m"
+              onChange={(centerY) => patchSelectedWindow({ centerY })}
+            />
+          </div>
+        )}
+
+        {/* Solid Wall Size Sliders */}
+        {showWallSliders && (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 14,
+              paddingTop: 6,
+              borderTop: "1px solid rgba(255, 255, 255, 0.12)",
+            }}
+          >
+            <SliderControl
+              label="Wall Width"
+              value={wallWidthScale}
+              min={0.35}
+              max={1.0}
+              format={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) => setWallParams({ wallWidthScale: v })}
+            />
+            <SliderControl
+              label="Wall Height"
+              value={wallHeightScale}
+              min={0.3}
+              max={1.0}
+              format={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) => setWallParams({ wallHeightScale: v })}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

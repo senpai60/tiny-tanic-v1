@@ -14,17 +14,44 @@ const PLAYER_COLORS = [
   "#ec4899",
 ];
 
+const DEFAULT_BOAT_BLUEPRINT = {
+  name: "Tiny Tanic",
+  woodColor: "#a0522d",
+  tiles: {
+    "0,0,0": { floor: true },
+    "1,0,0": { floor: true },
+    "2,0,0": { floor: true },
+    "0,0,1": { floor: true },
+    "1,0,1": { floor: true },
+    "2,0,1": { floor: true },
+    "0,0,2": { floor: true },
+    "1,0,2": { floor: true },
+    "2,0,2": { floor: true },
+    "0,0,3": { floor: true },
+    "1,0,3": { floor: true },
+    "2,0,3": { floor: true },
+    "0,0,4": { floor: true },
+    "1,0,4": { floor: true },
+    "2,0,4": { floor: true },
+  },
+  windows: [],
+};
+
 const DEFAULT_BOAT_STATE = {
   driverId: null,
+  gamePhase: "BOAT_BUILDER",
   woodColor: "#a0522d",
   boatName: "Tiny Tanic",
   timeOfDay: "sunset",
   isCooking: true,
   lightOn: true,
   currentChunkIndex: 0,
+  boatBlueprint: DEFAULT_BOAT_BLUEPRINT,
 };
 
 const VALID_TIME_OF_DAY = new Set(["day", "sunset", "night"]);
+const VALID_GAME_PHASES = new Set(["BOAT_BUILDER", "RIVER_VOYAGE"]);
+const VALID_PROPS = new Set(["none", "helm", "bed", "stove", "ladder", "stairs", "lantern"]);
 
 /** @type {Record<string, { players: Record<string, any>, boatState: typeof DEFAULT_BOAT_STATE, boatTransform: { x: number, z: number, rotY: number, speed: number } }>} */
 const rooms = {};
@@ -44,15 +71,73 @@ function normalizeName(raw) {
   return cleaned || "Sailor";
 }
 
+function cloneDefaultBoatState() {
+  return {
+    ...DEFAULT_BOAT_STATE,
+    boatBlueprint: {
+      ...DEFAULT_BOAT_BLUEPRINT,
+      tiles: Object.fromEntries(
+        Object.entries(DEFAULT_BOAT_BLUEPRINT.tiles).map(([k, v]) => [k, { ...v }])
+      ),
+      windows: [],
+    },
+  };
+}
+
 function getOrCreateRoom(roomId) {
   if (!rooms[roomId]) {
     rooms[roomId] = {
       players: {},
-      boatState: { ...DEFAULT_BOAT_STATE },
+      boatState: cloneDefaultBoatState(),
       boatTransform: { x: 0, z: 0, rotY: 0, speed: 0 },
     };
   }
   return rooms[roomId];
+}
+
+function sanitizeWall(raw) {
+  if (raw === "solid" || raw === "window") return "solid";
+  if (raw && typeof raw === "object" && (raw.type === "solid" || raw.type === "window")) {
+    return {
+      type: "solid",
+      widthScale: Math.max(0.35, Math.min(1, Number(raw.widthScale) || 1)),
+      heightScale: Math.max(0.3, Math.min(1, Number(raw.heightScale) || 1)),
+    };
+  }
+  return null;
+}
+
+function sanitizeWindows(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  for (const w of rawList.slice(0, 40)) {
+    if (!w || typeof w !== "object") continue;
+    if (w.axis !== "x" && w.axis !== "z") continue;
+    if (w.shape !== "rect" && w.shape !== "circle") continue;
+    const floor = Number(w.floor);
+    if (floor !== 0 && floor !== 1 && floor !== 2) continue;
+    if (
+      !Number.isFinite(w.lineCoord) ||
+      !Number.isFinite(w.offset) ||
+      !Number.isFinite(w.centerY) ||
+      !Number.isFinite(w.width) ||
+      !Number.isFinite(w.height)
+    ) {
+      continue;
+    }
+    out.push({
+      id: typeof w.id === "string" ? w.id.slice(0, 40) : `w-${out.length}`,
+      floor,
+      axis: w.axis,
+      lineCoord: w.lineCoord,
+      offset: w.offset,
+      centerY: Math.max(0.3, Math.min(1.9, w.centerY)),
+      width: Math.max(0.4, Math.min(6.5, w.width)),
+      height: Math.max(0.3, Math.min(1.85, w.height)),
+      shape: w.shape,
+    });
+  }
+  return out;
 }
 
 function pickDistinctColor(players) {
@@ -95,6 +180,42 @@ function sanitizePatch(room, socketId, rawPatch) {
   }
   if (typeof rawPatch.lightOn === "boolean") {
     clean.lightOn = rawPatch.lightOn;
+  }
+  if (typeof rawPatch.gamePhase === "string" && VALID_GAME_PHASES.has(rawPatch.gamePhase)) {
+    clean.gamePhase = rawPatch.gamePhase;
+  }
+  if (rawPatch.boatBlueprint && typeof rawPatch.boatBlueprint === "object") {
+    const rawBp = rawPatch.boatBlueprint;
+    const tiles = {};
+    if (rawBp.tiles && typeof rawBp.tiles === "object") {
+      const entries = Object.entries(rawBp.tiles).slice(0, 180);
+      for (const [key, t] of entries) {
+        if (!/^-?\d+,[0-2],-?\d+$/.test(key) || !t || typeof t !== "object") continue;
+        const [gx, , gz] = key.split(",").map(Number);
+        if (gx < -3 || gx > 5 || gz < -2 || gz > 6) continue;
+        const safeTile = { floor: Boolean(t.floor) };
+        for (const edge of ["wallN", "wallS", "wallE", "wallW"]) {
+          const w = sanitizeWall(t[edge]);
+          if (w) safeTile[edge] = w;
+        }
+        if (t.roof === "flat") safeTile.roof = "flat";
+        else if (t.roof === "curved" || t.roof === true) safeTile.roof = "curved";
+        if (VALID_PROPS.has(t.prop) && t.prop !== "none") safeTile.prop = t.prop;
+        tiles[key] = safeTile;
+      }
+    }
+    const name =
+      typeof rawBp.name === "string" && rawBp.name.trim()
+        ? rawBp.name.trim().slice(0, 24)
+        : "Tiny Tanic";
+    const woodColor =
+      typeof rawBp.woodColor === "string" && /^#[0-9a-fA-F]{6}$/.test(rawBp.woodColor)
+        ? rawBp.woodColor
+        : "#a0522d";
+    const windows = sanitizeWindows(rawBp.windows);
+    clean.boatBlueprint = { name, woodColor, tiles, windows };
+    clean.boatName = name;
+    clean.woodColor = woodColor;
   }
   if (
     typeof rawPatch.currentChunkIndex === "number" &&
@@ -161,7 +282,9 @@ io.on("connection", (socket) => {
       name: normalizeName(payload.playerName),
       color: pickDistinctColor(room.players),
       localX: existingCount === 0 ? 0 : existingCount % 2 === 1 ? -0.5 : 0.5,
-      localZ: 1.35,
+      localY: 0.45,
+      localZ: 1.4,
+      floorLevel: 0,
       rotY: 0,
       state: "ROAMING",
     };
@@ -201,7 +324,11 @@ io.on("connection", (socket) => {
     if (!room || !player) return;
 
     if (Number.isFinite(payload.localX)) player.localX = payload.localX;
+    if (Number.isFinite(payload.localY)) player.localY = payload.localY;
     if (Number.isFinite(payload.localZ)) player.localZ = payload.localZ;
+    if (payload.floorLevel === 0 || payload.floorLevel === 1 || payload.floorLevel === 2) {
+      player.floorLevel = payload.floorLevel;
+    }
     if (Number.isFinite(payload.rotY)) player.rotY = payload.rotY;
     if (payload.state === "ROAMING" || payload.state === "DRIVING") {
       player.state = payload.state;
@@ -210,7 +337,9 @@ io.on("connection", (socket) => {
     socket.to(roomId).emit("player:moved", {
       id: socket.id,
       localX: player.localX,
+      localY: player.localY,
       localZ: player.localZ,
+      floorLevel: player.floorLevel,
       rotY: player.rotY,
       state: player.state,
     });

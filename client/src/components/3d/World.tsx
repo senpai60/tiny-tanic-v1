@@ -481,7 +481,7 @@ function createWaterNormalTexture(size = 128): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(22, 22);
+  texture.repeat.set(40, 40);
   texture.needsUpdate = true;
   return texture;
 }
@@ -509,9 +509,9 @@ function WaterSurface({ color }: { color: string }) {
   });
 
   return (
-    // Water surface strictly at y = 0 (per boat.md), extended past fog far plane
+    // Water surface strictly at y = 0, oversized so corners never show in Builder orbit view
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
-      <planeGeometry args={[200, 200]} />
+      <planeGeometry args={[360, 360]} />
       <meshStandardMaterial
         ref={matRef}
         color={color}
@@ -525,6 +525,7 @@ function WaterSurface({ color }: { color: string }) {
 }
 
 export default function World() {
+  const gamePhase = useBoatStore((state) => state.gamePhase);
   const map = useBoatStore((state) => state.map);
   const timeOfDay = useBoatStore((state) => state.timeOfDay);
 
@@ -535,7 +536,10 @@ export default function World() {
   return (
     <>
       <color attach="background" args={[preset.bg]} />
-      <fog attach="fog" args={[preset.fog, 10, 45]} />
+      <fog
+        attach="fog"
+        args={gamePhase === "BOAT_BUILDER" ? [preset.fog, 16, 62] : [preset.fog, 10, 45]}
+      />
 
       <ambientLight intensity={preset.ambient} />
       <directionalLight
@@ -550,7 +554,8 @@ export default function World() {
         <Sky sunPosition={preset.sunPosition} />
       )}
 
-      <MapScenery map={map} />
+      {/* Hide river cliffs in BOAT_BUILDER so the snap-grid boat sits cleanly over calm water */}
+      {gamePhase === "RIVER_VOYAGE" && <MapScenery map={map} />}
 
       <WaterSurface color={waterColor} />
     </>
