@@ -14,7 +14,10 @@ import { useForestMapStore } from "../../../store/useForestMapStore";
 import { IS_MOBILE_GPU } from "../../../utils/device";
 import ForestTerrain from "../../../world/ForestTerrain";
 import RoadSystem from "../../../world/RoadSystem";
-import { getTerrainHeight } from "../../../world/terrainUtils";
+import TownProps from "../../../world/TownProps";
+import {
+  getTerrainHeight,
+} from "../../../world/terrainUtils";
 import type { PropEntry } from "../../../world/terrainUtils";
 import InstancedGLBForest from "../InstancedGLBForest";
 import BlueprintBoat from "../parts/BlueprintBoat";
@@ -71,6 +74,13 @@ function InstancedGroundProps({
   );
 }
 
+const HIGHWAY_SIGNS: Array<{ x: number; z: number; rotY: number; text: string }> = [
+  { x: -145, z: 152, rotY: 0, text: "Emerald Forest ->" },
+  { x: -85, z: -175, rotY: -0.4, text: "Cloudpeak Pass ->" },
+  { x: 452, z: 120, rotY: Math.PI / 2, text: "Sakura Coast ->" },
+  { x: 455, z: -195, rotY: -Math.PI / 2, text: "Harbor Dock ->" },
+];
+
 /**
  * 100% Data-Driven HUB_FOREST powered by src/data/forestMapData.json
  * (and live-editable via ?editor=1). Zero arcade ground chevrons!
@@ -82,12 +92,52 @@ export default function ForestHub() {
   const boatReadyAtDock = useBoatStore((s) => s.boatReadyAtDock);
   const boatBlueprint = useBoatStore((s) => s.boatBlueprint);
 
+  const { pineInstances, sakuraInstances, saplingInstances } = useMemo(() => {
+    const pinesSrc = mapData.props.trees;
+    const sakurasSrc = mapData.props.sakuraTrees ?? [];
+    const saplingsSrc = mapData.props.saplings ?? [];
+
+    const pineCap = IS_MOBILE_GPU ? 680 : pinesSrc.length;
+    const sakuraCap = IS_MOBILE_GPU ? 240 : sakurasSrc.length;
+    const saplingCap = IS_MOBILE_GPU ? 240 : saplingsSrc.length;
+
+    const pines = pinesSrc.slice(0, pineCap).map((t, i) => ({
+      x: t.x,
+      y: getTerrainHeight(t.x, t.z, mapData) - 0.3,
+      z: t.z,
+      scale: t.scale,
+      rotY: t.rotY,
+      tint: Math.sin(i * 19.3) * 0.5 + 0.5,
+    }));
+
+    const sakuras = sakurasSrc.slice(0, sakuraCap).map((t, i) => ({
+      x: t.x,
+      y: getTerrainHeight(t.x, t.z, mapData) - 0.3,
+      z: t.z,
+      scale: t.scale,
+      rotY: t.rotY,
+      tint: Math.sin(i * 11.7) * 0.5 + 0.5,
+    }));
+
+    // Eye-level ground-sunk saplings hugging road edges
+    const saplings = saplingsSrc.slice(0, saplingCap).map((t, i) => ({
+      x: t.x,
+      y: getTerrainHeight(t.x, t.z, mapData) - 0.8,
+      z: t.z,
+      scale: t.scale,
+      rotY: t.rotY,
+      tint: Math.sin(i * 7.1) * 0.5 + 0.5,
+    }));
+
+    return { pineInstances: pines, sakuraInstances: sakuras, saplingInstances: saplings };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapData.props.trees, mapData.props.sakuraTrees, mapData.props.saplings, terrainVersion]);
+
   const cabinWood = useWoodPBR(2, 1);
   const pierWood = useWoodPBR(2, 5);
 
-  const bushGeo = useMemo(() => new THREE.IcosahedronGeometry(0.65, 0), []);
   const rockGeo = useMemo(() => new THREE.DodecahedronGeometry(0.75, 0), []);
-  useEffect(() => () => { bushGeo.dispose(); rockGeo.dispose(); }, [bushGeo, rockGeo]);
+  useEffect(() => () => { rockGeo.dispose(); }, [rockGeo]);
 
   // Mutable handler slots wired cleanly by EditorSceneTools when ?editor=1 is active
   const downRef = useRef<((e: ThreeEvent<PointerEvent>) => void) | null>(null);
@@ -98,20 +148,6 @@ export default function ForestHub() {
   const bindMove = useCallback((fn: (e: ThreeEvent<PointerEvent>) => void) => { moveRef.current = fn; }, []);
   const bindUp = useCallback((fn: () => void) => { upRef.current = fn; }, []);
 
-  const treeInstances = useMemo(() => {
-    const src = mapData.props.trees;
-    const limit = IS_MOBILE_GPU ? Math.round(src.length * 0.65) : src.length;
-    return src.slice(0, limit).map((t, i) => ({
-      x: t.x,
-      y: getTerrainHeight(t.x, t.z, mapData),
-      z: t.z,
-      scale: t.scale,
-      rotY: t.rotY,
-      tint: (Math.sin(i * 19.3) * 0.5 + 0.5),
-    }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapData.props.trees, terrainVersion]);
-
   const { spawn, boatYard, riverDock, overlooks } = mapData.landmarks;
   const spawnY = getTerrainHeight(spawn.x, spawn.z, mapData);
   const yardY = getTerrainHeight(boatYard.x, boatYard.z, mapData);
@@ -119,10 +155,16 @@ export default function ForestHub() {
 
   return (
     <group>
-      {/* Surrounding coastal ocean / river water plane */}
-      <mesh position={[0, -0.45, -180]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[1800, 1400]} />
-        <meshStandardMaterial color="#185269" roughness={0.22} metalness={0.45} />
+      {/* Glittering sunset ocean surface at sea level (y=0) */}
+      <mesh position={[0, -0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[3600, 3600]} />
+        <meshStandardMaterial
+          color="#17a8c9"
+          emissive="#0d6da3"
+          emissiveIntensity={0.2}
+          roughness={0.14}
+          metalness={0.35}
+        />
       </mesh>
 
       {/* Auto-slope PBR heightmap terrain */}
@@ -135,17 +177,73 @@ export default function ForestHub() {
       {/* Smooth spline roads + auto guardrails, stone walls & roadside curve chevrons */}
       <RoadSystem roads={mapData.roads} />
 
-      {/* Instanced GLB Pine Forest (/models/pine_tree.glb) */}
+      {/* Cozy Pinehaven Town shops, buildings, streetlamps, fairy lights & overlook campfire */}
+      <TownProps />
+
+      {/* Japanese-style green directional highway signboards */}
+      {HIGHWAY_SIGNS.map((sg) => {
+        const sy = getTerrainHeight(sg.x, sg.z, mapData);
+        return (
+          <group key={sg.text} position={[sg.x, sy, sg.z]} rotation={[0, sg.rotY, 0]}>
+            <mesh position={[-1.4, 2.2, 0]}>
+              <cylinderGeometry args={[0.09, 0.1, 4.4, 6]} />
+              <meshStandardMaterial color="#e2e8f0" roughness={0.55} />
+            </mesh>
+            <mesh position={[1.4, 2.2, 0]}>
+              <cylinderGeometry args={[0.09, 0.1, 4.4, 6]} />
+              <meshStandardMaterial color="#e2e8f0" roughness={0.55} />
+            </mesh>
+            <mesh position={[0, 3.85, 0]}>
+              <boxGeometry args={[4.4, 1.12, 0.14]} />
+              <meshStandardMaterial color="#0f7a4b" roughness={0.45} />
+            </mesh>
+            <Text
+              position={[0, 3.85, 0.1]}
+              fontSize={0.38}
+              fontWeight={700}
+              color="#ffffff"
+              anchorX="center"
+              anchorY="middle"
+            >
+              {sg.text}
+            </Text>
+          </group>
+        );
+      })}
+
+      {/* Realistic instanced GLB pine & sakura forests (/models/pine_tree.glb + /models/sakura_tree.glb) */}
       <InstancedGLBForest
-        instances={treeInstances}
+        instances={pineInstances}
+        modelPath="/models/pine_tree.glb"
+        targetHeight={14.5}
+        palette="pine"
         castShadow={!IS_MOBILE_GPU}
         receiveShadow
         baseScale={1}
       />
+      <InstancedGLBForest
+        instances={sakuraInstances}
+        modelPath="/models/sakura_tree.glb"
+        targetHeight={10.8}
+        palette="sakura"
+        castShadow={!IS_MOBILE_GPU}
+        receiveShadow
+        baseScale={1}
+      />
+      {saplingInstances.length > 0 && (
+        <InstancedGLBForest
+          instances={saplingInstances}
+          modelPath="/models/pine_tree.glb"
+          targetHeight={12.0}
+          palette="pine"
+          castShadow={false}
+          receiveShadow={false}
+          baseScale={1}
+        />
+      )}
 
-      {/* Instanced boulders & bushes snapped to terrain height */}
+      {/* Instanced PBR boulders snapped cleanly to terrain height (no toy icosahedron blobs!) */}
       <InstancedGroundProps items={mapData.props.rocks} geometry={rockGeo} color="#c8c6c2" yFactor={0.34} useRock />
-      <InstancedGroundProps items={mapData.props.bushes} geometry={bushGeo} color="#2d6338" yFactor={0.4} />
 
       {/* Boat Yard Cabin + Glowing Planning Desk */}
       <group position={[boatYard.x + 8.5, yardY, boatYard.z]} rotation={[0, boatYard.rotY, 0]}>
@@ -181,7 +279,7 @@ export default function ForestHub() {
           anchorX="center"
           anchorY="middle"
         >
-          BOAT YARD
+          BOAT YARD · TOURIST PLANNER
         </Text>
       </group>
       <group position={[boatYard.x + 3.5, yardY, boatYard.z]}>

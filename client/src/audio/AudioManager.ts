@@ -443,6 +443,69 @@ class AudioManager {
     });
   }
 
+  public playCoffeeSfx(): void {
+    this.unlock();
+    const ctx = this.ctx;
+    const master = this.masterGain;
+    if (!ctx || !master || this.muted) return;
+    const now = ctx.currentTime;
+    [659.25, 880, 1046.5].forEach((hz, i) => {
+      const t0 = now + i * 0.08;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(hz, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.16, t0 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.32);
+      osc.connect(g).connect(master);
+      osc.start(t0);
+      osc.stop(t0 + 0.34);
+    });
+  }
+
+  public playRegisterSfx(): void {
+    this.unlock();
+    const ctx = this.ctx;
+    const master = this.masterGain;
+    if (!ctx || !master || this.muted) return;
+    const now = ctx.currentTime;
+    [987.77, 1318.51].forEach((hz, i) => {
+      const t0 = now + i * 0.075;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(hz, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.18, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.35);
+      osc.connect(g).connect(master);
+      osc.start(t0);
+      osc.stop(t0 + 0.38);
+    });
+  }
+
+  public playDiscoverySfx(): void {
+    this.unlock();
+    const ctx = this.ctx;
+    const master = this.masterGain;
+    if (!ctx || !master || this.muted) return;
+    const now = ctx.currentTime;
+    [440, 554.37, 659.25, 880].forEach((hz, i) => {
+      const t0 = now + i * 0.11;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(hz, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.15, t0 + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.65);
+      osc.connect(g).connect(master);
+      osc.start(t0);
+      osc.stop(t0 + 0.68);
+    });
+  }
+
   // ---------- Synced Car & Cabin Radio (MP3 with automatic warm lo-fi synth fallback) ----------
 
   public syncRadio(isPlaying: boolean, trackIndex: number): void {

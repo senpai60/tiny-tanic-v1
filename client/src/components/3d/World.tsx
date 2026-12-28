@@ -17,6 +17,11 @@ import type {
   SupplyDropConfig,
 } from "../../config/chunksConfig";
 import InstancedGLBForest from "./InstancedGLBForest";
+import {
+  AnimeSkyDome,
+  FloatingPetals,
+  GlidingBirds,
+} from "./AnimeEffects";
 import { IS_MOBILE_GPU } from "../../utils/device";
 import { boatPhysics } from "../../store/boatInput";
 import { useBoatStore } from "../../store/useBoatStore";
@@ -62,120 +67,78 @@ interface TimePreset {
 
 const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
   day: {
-    bg: "#c7e2f5",
-    skyTop: "#4f9fd6",
-    fog: "#c7e2f5",
-    fogDensity: { hub: 0.0052, builder: 0.008, river: 0.0075 },
-    ambient: 0.55,
-    hemiSky: "#bae6fd",
-    hemiGround: "#5c6b54",
-    hemiIntensity: 0.72,
-    lightPos: [28, 36, -65],
-    lightIntensity: 1.75,
-    lightColor: "#fff8e7",
-    sunColor: "#fff4d6",
-    sunDiscColor: "#fff9db",
+    bg: "#88cfff",
+    skyTop: "#0f56b8",
+    fog: "#bde9ff", // Crisp pastel-blue Shinkai aerial perspective (zero muddy brown!)
+    fogDensity: { hub: 0.0014, builder: 0.0032, river: 0.0035 },
+    ambient: 0.62,
+    hemiSky: "#59bfff", // Vibrant cool sky fill
+    hemiGround: "#2d5a43", // Lush emerald ground bounce
+    hemiIntensity: 0.95,
+    lightPos: [45, 58, -75],
+    lightIntensity: 1.95,
+    lightColor: "#fff3d6", // Warm sunlit Ghibli key light
+    sunColor: "#fff7db",
+    sunDiscColor: "#fffbe8",
     envPreset: "park",
-    envIntensity: 0.65,
+    envIntensity: 0.72,
   },
   sunset: {
-    bg: "#a87e75",
-    skyTop: "#283044",
-    fog: "#a87e75",
-    fogDensity: { hub: 0.0056, builder: 0.009, river: 0.0082 },
-    ambient: 0.34,
-    hemiSky: "#64748b", // Cool slate-blue shadow fill
-    hemiGround: "#47372d",
-    hemiIntensity: 0.75,
-    lightPos: [32, 16, -85],
-    lightIntensity: 2.05,
-    lightColor: "#ff9f5a", // Warm golden-amber key sun
-    sunColor: "#ffb066",
-    sunDiscColor: "#ffbe73",
+    bg: "#c7d4e6",
+    skyTop: "#253e70",
+    fog: "#dfd0bd", // Natural warm golden-hour atmospheric haze (zero neon pink!)
+    fogDensity: { hub: 0.0014, builder: 0.003, river: 0.0034 },
+    ambient: 0.48,
+    hemiSky: "#7ba7d6",
+    hemiGround: "#3c4a42",
+    hemiIntensity: 0.88,
+    lightPos: [48, 26, -96],
+    lightIntensity: 1.9,
+    lightColor: "#ffd2a0",
+    sunColor: "#ffe0b5",
+    sunDiscColor: "#fff4d6",
     envPreset: "sunset",
     envIntensity: 0.62,
   },
   night: {
-    bg: "#091121",
-    skyTop: "#03060e",
-    fog: "#091121",
-    fogDensity: { hub: 0.0062, builder: 0.01, river: 0.0092 },
-    ambient: 0.2,
-    hemiSky: "#1e293b", // Deep teal-indigo night fill
-    hemiGround: "#08121e",
-    hemiIntensity: 0.58,
-    lightPos: [-24, 34, -85],
-    lightIntensity: 0.68,
-    lightColor: "#bfdbfe",
-    sunColor: "#93c5fd",
-    sunDiscColor: "#e2e8f0",
+    bg: "#0a1733",
+    skyTop: "#04091b",
+    fog: "#162d54",
+    fogDensity: { hub: 0.0022, builder: 0.0044, river: 0.0048 },
+    ambient: 0.28,
+    hemiSky: "#3b82f6",
+    hemiGround: "#0c2230",
+    hemiIntensity: 0.65,
+    lightPos: [-28, 40, -90],
+    lightIntensity: 0.85,
+    lightColor: "#bae6fd",
+    sunColor: "#7dd3fc",
+    sunDiscColor: "#f0f9ff",
     envPreset: "night",
-    envIntensity: 0.32,
+    envIntensity: 0.4,
   },
 };
 
 const WATER_COLORS: Record<WorldMap, Record<TimeOfDay, string>> = {
   canyon: {
-    day: "#165c78",
-    sunset: "#163b4f",
-    night: "#05111d",
+    day: "#14b8c4",    // Crystal-clear turquoise Ghibli river
+    sunset: "#168aa0",
+    night: "#0b2c47",
   },
   waterfall: {
-    day: "#14758a",
-    sunset: "#134252",
-    night: "#05131c",
+    day: "#22d3ee",
+    sunset: "#1895ab",
+    night: "#0a2f4a",
   },
   night_lake: {
-    day: "#124163",
-    sunset: "#132940",
-    night: "#040d1a",
+    day: "#0ea5c6",
+    sunset: "#125c7d",
+    night: "#081f38",
   },
 };
 
-function SkyDome({ topColor, horizonColor }: { topColor: string; horizonColor: string }) {
-  const material = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        fog: false,
-        uniforms: {
-          uTop: { value: new THREE.Color(topColor) },
-          uHorizon: { value: new THREE.Color(horizonColor) },
-        },
-        vertexShader: `
-          varying vec3 vWorldPos;
-          void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldPos = wp.xyz;
-            gl_Position = projectionMatrix * viewMatrix * wp;
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 uTop;
-          uniform vec3 uHorizon;
-          varying vec3 vWorldPos;
-          void main() {
-            float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
-            vec3 col = mix(uHorizon, uTop, pow(h, 0.55));
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `,
-      }),
-    [topColor, horizonColor]
-  );
-
-  useEffect(() => () => material.dispose(), [material]);
-
-  return (
-    <mesh material={material} scale={[220, 220, 220]}>
-      <sphereGeometry args={[1, 24, 16]} />
-    </mesh>
-  );
-}
-
 /**
- * Layered distant mountain silhouettes around the horizon for massive Firewatch-like scale.
+ * Layered distant mountain silhouettes around the horizon for massive Ghibli/Shinkai scale.
  */
 function DistantMountains({ color }: { color: string }) {
   const peaks = useMemo(
@@ -696,6 +659,57 @@ function SupplyDropCrate({ drop }: { drop: SupplyDropConfig }) {
   );
 }
 
+/**
+ * Cascading purple Wisteria flower vines draping down over the canyon cliffs
+ * along the turquoise Ghibli river (single InstancedMesh per chunk!).
+ */
+function WisteriaVines({
+  zStart,
+  zEnd,
+  halfWidth,
+}: {
+  zStart: number;
+  zEnd: number;
+  halfWidth: number;
+}) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const count = IS_MOBILE_GPU ? 42 : 78;
+
+  useLayoutEffect(() => {
+    const im = ref.current;
+    if (!im) return;
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const frac = (i / count);
+      const z = zStart + (zEnd - zStart) * frac + Math.sin(i * 4.3) * 2.5;
+      const x = side * (halfWidth + 2.4 + Math.sin(i * 2.7) * 1.4);
+      const y = 6.5 + (i % 5) * 1.85;
+      const len = 1.6 + (i % 4) * 0.75;
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(0, i * 0.9, Math.sin(i * 1.3) * 0.08);
+      dummy.scale.set(0.65, len, 0.65);
+      dummy.updateMatrix();
+      im.setMatrixAt(i, dummy.matrix);
+
+      // Rich lavender -> royal violet -> soft pink-lilac wisteria cascade
+      const palette = ["#c084fc", "#a855f7", "#e879f9", "#d8b4fe"];
+      col.set(palette[i % palette.length]);
+      im.setColorAt(i, col);
+    }
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+  }, [count, zStart, zEnd, halfWidth]);
+
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, count]}>
+      <coneGeometry args={[0.85, 1.4, 5]} />
+      <meshStandardMaterial color="#ffffff" roughness={0.85} flatShading />
+    </instancedMesh>
+  );
+}
+
 function ChannelBuoy({ buoy }: { buoy: BuoyConfig }) {
   const ref = useRef<THREE.Group>(null);
   useFrame((state) => {
@@ -835,6 +849,11 @@ function RiverChunk({
           count={chunk.reedCount}
         />
       )}
+      <WisteriaVines
+        zStart={chunk.zStart}
+        zEnd={chunk.zEnd}
+        halfWidth={chunk.riverHalfWidth}
+      />
       {chunk.bridge && <OverheadTimberBridge bridge={chunk.bridge} />}
       {chunk.rockArch && <CanyonRockArch arch={chunk.rockArch} />}
       {chunk.driftwood && <DriftwoodLogs logs={chunk.driftwood} />}
@@ -1019,18 +1038,26 @@ export default function World() {
       <color attach="background" args={[preset.bg]} />
       <fogExp2 attach="fog" args={[preset.fog, fogDensity]} />
 
-      <SkyDome topColor={preset.skyTop} horizonColor={preset.fog} />
+      <AnimeSkyDome timeOfDay={timeOfDay} sunPos={preset.lightPos} />
+      <GlidingBirds />
+      <FloatingPetals />
 
-      {/* Subtle glowing Sun / Moon disc catching planar water reflections */}
+      {/* Crisp luminous Sun / Moon disc */}
       <mesh position={discPos}>
-        <sphereGeometry args={[isNight ? 5.2 : 8.5, 20, 20]} />
+        <sphereGeometry args={[isNight ? 10 : 18, 20, 20]} />
         <meshBasicMaterial color={preset.sunDiscColor} toneMapped={false} fog={false} />
       </mesh>
 
-      {gamePhase !== "HUB_FOREST" && (
+      {gamePhase === "HUB_FOREST" ? (
+        <group scale={[6.2, 4.2, 4.5]}>
+          <DistantMountains
+            color={isNight ? "#1a2040" : timeOfDay === "sunset" ? "#6d7d96" : "#5e9ec4"}
+          />
+        </group>
+      ) : (
         <DistantMountains
           color={
-            isNight ? "#0d172a" : timeOfDay === "sunset" ? "#5a4648" : "#6c8ea8"
+            isNight ? "#122645" : timeOfDay === "sunset" ? "#6f809c" : "#4f9b9e"
           }
         />
       )}

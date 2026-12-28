@@ -26,8 +26,19 @@ export type HubPrompt =
   | "ENTER_CAR_DRIVER"
   | "ENTER_CAR_PASSENGER"
   | "EXIT_CAR"
+  | "ORDER_COFFEE"
+  | "BUY_GROCERIES"
+  | "DISCOVER_OVERLOOK"
   | "OPEN_BUILDER"
   | "BOARD_BOAT";
+
+export interface TripPrepState {
+  coffeePickedUp: boolean;
+  groceriesBought: boolean;
+  overlookVisited: boolean;
+  boatPlanned: boolean;
+  readyToLaunch: boolean;
+}
 
 export interface BoatParts {
   cabin: boolean;
@@ -75,6 +86,10 @@ export interface BoatState {
   // Hub Forest slow UI state
   hubMode: HubMode;
   hubPrompt: HubPrompt;
+  tripPrep: TripPrepState;
+  gpsTargetId: string | null;
+  worldMapOpen: boolean;
+  hubToast: string | null;
 
   // Shared trip inventory, weather & cabin activity state (synced via Socket.io)
   inventory: InventoryItemId[];
@@ -137,7 +152,7 @@ export const useBoatStore = create<BoatStore>()((set) => ({
   selectedRoute: "pine_canyon",
   boatReadyAtDock: false,
   map: "canyon",
-  timeOfDay: "sunset",
+  timeOfDay: "day",
 
   boatBlueprint: INITIAL_BLUEPRINT,
   boatName: INITIAL_BLUEPRINT.name,
@@ -162,6 +177,16 @@ export const useBoatStore = create<BoatStore>()((set) => ({
   graphicsQuality: IS_MOBILE_GPU ? "lite" : "high",
   hubMode: "ROAMING",
   hubPrompt: null,
+  tripPrep: {
+    coffeePickedUp: false,
+    groceriesBought: false,
+    overlookVisited: false,
+    boatPlanned: false,
+    readyToLaunch: false,
+  },
+  gpsTargetId: "coffee",
+  worldMapOpen: false,
+  hubToast: null,
 
   inventory: [],
   collectedDropIds: [],

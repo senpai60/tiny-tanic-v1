@@ -1,3 +1,4 @@
+import { audioManager } from "../audio/AudioManager";
 import { getSafeFloorSpawn } from "../config/boatBlueprint";
 import {
   emitStatePatch,
@@ -6,10 +7,21 @@ import {
 } from "../network/socketClient";
 import { boatPhysics, playerState, resetBoatInput } from "./boatInput";
 import { carPhysics, hubPlayerState } from "./hubState";
-import { useForestMapStore } from "./useForestMapStore";
-import { getTerrainHeight } from "../world/terrainUtils";
 import { remoteBoatRef } from "./multiplayerState";
 import { useBoatStore } from "./useBoatStore";
+import { useForestMapStore } from "./useForestMapStore";
+import { getTerrainHeight } from "../world/terrainUtils";
+
+let launchConfirmedOnce = false;
+
+function showHubToast(msg: string, ms = 3600): void {
+  useBoatStore.getState().setField("hubToast", msg);
+  window.setTimeout(() => {
+    if (useBoatStore.getState().hubToast === msg) {
+      useBoatStore.getState().setField("hubToast", null);
+    }
+  }, ms);
+}
 
 export function executeHubInteract(): void {
   const store = useBoatStore.getState();
@@ -36,10 +48,57 @@ export function executeHubInteract(): void {
     hubPlayerState.rotY = carPhysics.rotY;
     hubPlayerState.camYaw = carPhysics.rotY;
     requestCarExit();
+  } else if (prompt === "ORDER_COFFEE") {
+    audioManager.playCoffeeSfx();
+    const nextPrep = { ...store.tripPrep, coffeePickedUp: true };
+    store.setField("tripPrep", nextPrep);
+    if (store.gpsTargetId === "coffee") {
+      store.setField("gpsTargetId", nextPrep.groceriesBought ? "boatYard" : "grocery");
+    }
+    emitStatePatch({ tripPrep: nextPrep });
+    showHubToast("Grabbed 2 hot lattes for the road!");
+  } else if (prompt === "BUY_GROCERIES") {
+    audioManager.playRegisterSfx();
+    const nextPrep = { ...store.tripPrep, groceriesBought: true };
+    store.setField("tripPrep", nextPrep);
+    const nextInv = Array.from(new Set([...store.inventory, "raw_chicken", "spices"])) as typeof store.inventory;
+    store.setField("inventory", nextInv);
+    if (store.gpsTargetId === "grocery") {
+      store.setField("gpsTargetId", "boatYard");
+    }
+    emitStatePatch({ tripPrep: nextPrep, inventory: nextInv });
+    showHubToast("Loaded snacks, chicken & spices into the Jeep!");
+  } else if (prompt === "DISCOVER_OVERLOOK") {
+    audioManager.playDiscoverySfx();
+    const nextPrep = { ...store.tripPrep, overlookVisited: true };
+    store.setField("tripPrep", nextPrep);
+    if (store.gpsTargetId === "overlook") {
+      store.setField("gpsTargetId", store.boatReadyAtDock ? "riverDock" : "boatYard");
+    }
+    emitStatePatch({ tripPrep: nextPrep });
+    showHubToast("Sunset Point discovered — great Photo Mode spot!", 4200);
   } else if (prompt === "OPEN_BUILDER") {
+    const nextPrep = { ...store.tripPrep, boatPlanned: true };
+    store.setField("tripPrep", nextPrep);
     store.setField("gamePhase", "BOAT_BUILDER");
-    emitStatePatch({ gamePhase: "BOAT_BUILDER" });
+    emitStatePatch({ gamePhase: "BOAT_BUILDER", tripPrep: nextPrep });
   } else if (prompt === "BOARD_BOAT") {
+    const missingItems = !store.tripPrep.coffeePickedUp || !store.tripPrep.groceriesBought;
+    if (missingItems && !launchConfirmedOnce) {
+      launchConfirmedOnce = true;
+      showHubToast(
+        "Launch anyway? Press [F] again — or stop by Pinehaven for coffee & groceries!",
+        4800
+      );
+      window.setTimeout(() => {
+        launchConfirmedOnce = false;
+      }, 6500);
+      return;
+    }
+    launchConfirmedOnce = false;
+    const nextPrep = { ...store.tripPrep, readyToLaunch: true };
+    store.setField("tripPrep", nextPrep);
+
     boatPhysics.worldX = 0;
     boatPhysics.worldZ = 0;
     boatPhysics.yaw = 0;
@@ -69,6 +128,7 @@ export function executeHubInteract(): void {
       currentChunkIndex: 0,
       timeOfDay,
       isAnchored: false,
+      tripPrep: nextPrep,
     });
   }
 }

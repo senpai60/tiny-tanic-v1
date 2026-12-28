@@ -103,6 +103,9 @@ export default function MobileControls() {
       ENTER_CAR_DRIVER: { label: "Drive Car", color: "#f59e0b" },
       ENTER_CAR_PASSENGER: { label: "Ride", color: "#38bdf8" },
       EXIT_CAR: { label: "Exit Car", color: "#fb923c" },
+      ORDER_COFFEE: { label: "Coffee ☕", color: "#d97706" },
+      BUY_GROCERIES: { label: "Groceries", color: "#10b981" },
+      DISCOVER_OVERLOOK: { label: "Overlook", color: "#fb7185" },
       OPEN_BUILDER: { label: "Plan Trip", color: "#eab308" },
       BOARD_BOAT: { label: "Board Boat", color: "#22c55e" },
     };

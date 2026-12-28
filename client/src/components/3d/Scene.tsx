@@ -9,7 +9,8 @@ import { useBuilderToolStore } from "../../store/builderToolState";
 import { carPhysics, hubPlayerState } from "../../store/hubState";
 import { useBoatStore } from "../../store/useBoatStore";
 import { useForestMapStore } from "../../store/useForestMapStore";
-import { getTerrainHeight } from "../../world/terrainUtils";
+import { getSurfaceHeight } from "../../world/terrainUtils";
+import { dampAngle } from "../../utils/math";
 import Boat from "./Boat";
 import ForestHub from "./hub/ForestHub";
 import HubCar from "./hub/HubCar";
@@ -34,10 +35,37 @@ function CameraRig() {
   const isDraggingWindow = useBuilderToolStore((state) => state.isDraggingWindow);
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const swayRef = useRef(0);
+  const camYawRef = useRef(carPhysics.rotY);
+  const camDistRef = useRef(6.8);
+  const camFovRef = useRef(46);
+  const camModeRef = useRef<0 | 1 | 2>(0); // 0 = Close Chase, 1 = Far Chase, 2 = Hood
+  const wasInCarRef = useRef(false);
   const { camera, gl } = useThree();
   const desiredPosRef = useRef(new THREE.Vector3());
   const desiredLookRef = useRef(new THREE.Vector3());
   const lookTargetRef = useRef(new THREE.Vector3(0, 1.35, -0.3));
+
+  // Cycle Forza Horizon camera views with [C] key while driving
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        Boolean(target?.isContentEditable)
+      ) {
+        return;
+      }
+      if (!e.repeat && (e.code === "KeyC" || e.key === "c" || e.key === "C")) {
+        const st = useBoatStore.getState();
+        if (st.gamePhase === "HUB_FOREST" && st.hubMode !== "ROAMING") {
+          camModeRef.current = ((camModeRef.current + 1) % 3) as 0 | 1 | 2;
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Smooth click/touch drag-to-orbit camera around the player in HUB_FOREST on-foot mode
   useEffect(() => {
@@ -118,41 +146,105 @@ function CameraRig() {
 
     if (store.gamePhase === "HUB_FOREST") {
       const inCar = store.hubMode !== "ROAMING";
-      const t = 1 - Math.exp(-7.5 * dt);
+      const mapData = useForestMapStore.getState().mapData;
+      const persp = cam as THREE.PerspectiveCamera;
 
       if (inCar) {
-        const sinY = Math.sin(carPhysics.rotY);
-        const cosY = Math.cos(carPhysics.rotY);
-        desiredPos.set(
-          carPhysics.x + sinY * 10.5,
-          carPhysics.y + 5.2,
-          carPhysics.z + cosY * 10.5
-        );
-        desiredLook.set(
-          carPhysics.x - sinY * 3.5,
-          carPhysics.y + 1.4,
-          carPhysics.z - cosY * 3.5
-        );
-      } else {
-        const dist = 8.2;
-        const horiz = Math.cos(hubPlayerState.camPitch) * dist;
-        const height = hubPlayerState.y + 1.3 + Math.sin(hubPlayerState.camPitch) * dist;
-        const sinY = Math.sin(hubPlayerState.camYaw);
-        const cosY = Math.cos(hubPlayerState.camYaw);
-        desiredPos.set(
-          hubPlayerState.x + sinY * horiz,
-          height,
-          hubPlayerState.z + cosY * horiz
-        );
-        desiredLook.set(hubPlayerState.x, hubPlayerState.y + 1.3, hubPlayerState.z);
+        if (!wasInCarRef.current) {
+          camYawRef.current = carPhysics.rotY;
+          wasInCarRef.current = true;
+        }
+
+        const speedAbs = Math.abs(carPhysics.speed);
+        const speedNorm = Math.min(1, speedAbs / 22.0);
+        const mode = camModeRef.current;
+
+        // Forza Horizon spring-lagged heading yaw (reveals sexy 3/4 rear angle on turns!)
+        const yawRate = mode === 2 ? 18 : 6.2;
+        camYawRef.current = dampAngle(camYawRef.current, carPhysics.rotY, yawRate, dt);
+        const sinC = Math.sin(camYawRef.current);
+        const cosC = Math.cos(camYawRef.current);
+        const sinCar = Math.sin(carPhysics.rotY);
+        const cosCar = Math.cos(carPhysics.rotY);
+
+        // Dynamic speed pullback + subtle throttle pushback
+        const baseDist = mode === 0 ? 6.6 : 9.2;
+        const targetDist = baseDist + speedNorm * (mode === 0 ? 1.45 : 1.9);
+        camDistRef.current += (targetDist - camDistRef.current) * (1 - Math.exp(-5.0 * dt));
+
+        // Subtle dynamic FOV warp for true Forza sense of speed!
+        const targetFov = mode === 2 ? 62 + speedNorm * 10 : 48 + speedNorm * 11;
+        camFovRef.current += (targetFov - camFovRef.current) * (1 - Math.exp(-4.5 * dt));
+        if (persp.isPerspectiveCamera && Math.abs(persp.fov - camFovRef.current) > 0.04) {
+          persp.fov = camFovRef.current;
+          persp.updateProjectionMatrix();
+        }
+
+        if (mode === 2) {
+          // Hood / Bonnet Cam (low & wide road vista!)
+          desiredPos.set(
+            carPhysics.x - sinCar * 0.45,
+            carPhysics.y + 1.52,
+            carPhysics.z - cosCar * 0.45
+          );
+          desiredLook.set(
+            carPhysics.x - sinCar * 24,
+            carPhysics.y + 1.4 + Math.sin(carPhysics.pitch) * 14,
+            carPhysics.z - cosCar * 24
+          );
+        } else {
+          // Low, dramatic Forza Horizon Chase Cam (eye-level with rear glass & horizon!)
+          const camH = mode === 0 ? 2.28 : 3.25;
+          const dist = camDistRef.current;
+          desiredPos.set(
+            carPhysics.x + sinC * dist,
+            carPhysics.y + camH + Math.sin(-carPhysics.pitch) * 1.4,
+            carPhysics.z + cosC * dist
+          );
+          desiredLook.set(
+            carPhysics.x - sinCar * 9.0,
+            carPhysics.y + (mode === 0 ? 1.45 : 1.65) + Math.sin(carPhysics.pitch) * 4.0,
+            carPhysics.z - cosCar * 9.0
+          );
+        }
+
+        const minDesiredY = getSurfaceHeight(desiredPos.x, desiredPos.z, mapData) + 1.15;
+        if (desiredPos.y < minDesiredY) desiredPos.y = minDesiredY;
+
+        const lerpRate = mode === 2 ? 1 - Math.exp(-22 * dt) : 1 - Math.exp(-9.5 * dt);
+        cam.position.lerp(desiredPos, lerpRate);
+        const minLiveY = getSurfaceHeight(cam.position.x, cam.position.z, mapData) + 1.05;
+        if (cam.position.y < minLiveY) cam.position.y = minLiveY;
+        lookTarget.lerp(desiredLook, 1 - Math.exp(-12 * dt));
+        cam.lookAt(lookTarget);
+        return;
       }
 
-      const mapData = useForestMapStore.getState().mapData;
-      const minDesiredY = getTerrainHeight(desiredPos.x, desiredPos.z, mapData) + 2.2;
+      wasInCarRef.current = false;
+      if (persp.isPerspectiveCamera && Math.abs(persp.fov - 46) > 0.1) {
+        camFovRef.current += (46 - camFovRef.current) * (1 - Math.exp(-5 * dt));
+        persp.fov = camFovRef.current;
+        persp.updateProjectionMatrix();
+      }
+
+      const t = 1 - Math.exp(-7.5 * dt);
+      const dist = 8.2;
+      const horiz = Math.cos(hubPlayerState.camPitch) * dist;
+      const height = hubPlayerState.y + 1.3 + Math.sin(hubPlayerState.camPitch) * dist;
+      const sinY = Math.sin(hubPlayerState.camYaw);
+      const cosY = Math.cos(hubPlayerState.camYaw);
+      desiredPos.set(
+        hubPlayerState.x + sinY * horiz,
+        height,
+        hubPlayerState.z + cosY * horiz
+      );
+      desiredLook.set(hubPlayerState.x, hubPlayerState.y + 1.3, hubPlayerState.z);
+
+      const minDesiredY = getSurfaceHeight(desiredPos.x, desiredPos.z, mapData) + 1.8;
       if (desiredPos.y < minDesiredY) desiredPos.y = minDesiredY;
 
       cam.position.lerp(desiredPos, t);
-      const minLiveY = getTerrainHeight(cam.position.x, cam.position.z, mapData) + 1.8;
+      const minLiveY = getSurfaceHeight(cam.position.x, cam.position.z, mapData) + 1.5;
       if (cam.position.y < minLiveY) cam.position.y = minLiveY;
       lookTarget.lerp(desiredLook, t);
       cam.lookAt(lookTarget);
@@ -242,8 +334,8 @@ export default function Scene() {
       </Suspense>
       <CameraRig />
       <EffectComposer multisampling={0}>
-        <Bloom mipmapBlur luminanceThreshold={0.9} intensity={0.6} />
-        <Vignette eskil={false} offset={0.22} darkness={0.35} />
+        <Bloom mipmapBlur luminanceThreshold={1.08} intensity={0.42} />
+        <Vignette eskil={false} offset={0.22} darkness={0.22} />
       </EffectComposer>
     </Canvas>
   );

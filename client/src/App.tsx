@@ -11,6 +11,7 @@ import PhaseFade from "./components/ui/PhaseFade";
 import PhaseSwitcher from "./components/ui/PhaseSwitcher";
 import PhotoModeHUD from "./components/ui/PhotoModeHUD";
 import RoomBadge from "./components/ui/RoomBadge";
+import WorldMapModal from "./components/ui/WorldMapModal";
 import WorldEditor from "./editor/WorldEditor";
 import { useBoatStore } from "./store/useBoatStore";
 import { CAN_OPEN_EDITOR, useForestMapStore } from "./store/useForestMapStore";
@@ -38,6 +39,7 @@ export default function App() {
         </>
       )}
       {(CAN_OPEN_EDITOR || editorActive) && <WorldEditor />}
+      <WorldMapModal />
       <PhotoModeHUD />
       <PhaseFade />
     </main>

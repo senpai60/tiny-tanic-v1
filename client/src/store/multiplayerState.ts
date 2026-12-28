@@ -5,6 +5,7 @@ import type {
   HubMode,
   SelectedRoute,
   TimeOfDay,
+  TripPrepState,
 } from "./useBoatStore";
 
 export type NetworkPlayerState =
@@ -47,6 +48,7 @@ export interface RoomBoatState {
   gamePhase?: GamePhase;
   selectedRoute?: SelectedRoute;
   boatReadyAtDock?: boolean;
+  tripPrep?: TripPrepState;
   inventory?: InventoryItemId[];
   collectedDropIds?: string[];
   isAnchored?: boolean;

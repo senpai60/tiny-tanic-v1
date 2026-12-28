@@ -1,115 +1,188 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { carPhysics, hubPlayerState } from "../../store/hubState";
 import { useBoatStore } from "../../store/useBoatStore";
 import { useForestMapStore } from "../../store/useForestMapStore";
 import { useMultiplayerStore } from "../../store/useMultiplayerStore";
-import { sampleRoadSpline } from "../../world/terrainUtils";
+import { findShortestRoadPath, getTerrainDims } from "../../world/terrainUtils";
 
-const MAP_SIZE = 132;
+const MAP_IMG_SRC = "/textures/pinehaven_map.png";
+const MAP_SIZE = 138;
+const VIEW_WORLD_RADIUS = 235;
 
 /**
- * Dynamic circular radar mini-map driven directly by forestMapData.json
- * (and live edits in ?editor=1). Updates player arrow via rAF DOM transform.
+ * Circular HUD GPS Minimap cropping & centering the crisp illustrated
+ * /textures/pinehaven_map.png 1:1 around the player/Jeep!
  */
 export default function ForzaMiniMap() {
   const hasEntered = useMultiplayerStore((state) => state.hasEntered);
   const gamePhase = useBoatStore((state) => state.gamePhase);
   const boatReadyAtDock = useBoatStore((state) => state.boatReadyAtDock);
+  const gpsTargetId = useBoatStore((state) => state.gpsTargetId);
+  const setField = useBoatStore((state) => state.setField);
   const mapData = useForestMapStore((state) => state.mapData);
-  const arrowRef = useRef<SVGGElement>(null);
 
-  const worldSpan = mapData.terrain.size;
-  const toSvg = (x: number, z: number): [number, number] => [
-    ((x + worldSpan / 2) / worldSpan) * MAP_SIZE,
-    ((z + worldSpan / 2) / worldSpan) * MAP_SIZE,
-  ];
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [distLabel, setDistLabel] = useState<string>("");
 
-  const roadPaths = useMemo(
-    () =>
-      mapData.roads.map((road) => {
-        const pts = sampleRoadSpline(road, 8);
-        return pts
-          .map((p, i) => {
-            const px = ((p.x + worldSpan / 2) / worldSpan) * MAP_SIZE;
-            const py = ((p.z + worldSpan / 2) / worldSpan) * MAP_SIZE;
-            return `${i === 0 ? "M" : "L"}${px.toFixed(1)},${py.toFixed(1)}`;
-          })
-          .join(" ");
-      }),
-    [mapData.roads, worldSpan]
-  );
+  const pois = useMemo(() => mapData.pois ?? [], [mapData.pois]);
+  const activePOI = gpsTargetId ? pois.find((p) => p.id === gpsTargetId) : null;
+
+  useEffect(() => {
+    const img = new Image();
+    img.src = MAP_IMG_SRC;
+    img.onload = () => {
+      imgRef.current = img;
+    };
+  }, []);
 
   useEffect(() => {
     if (!hasEntered || gamePhase !== "HUB_FOREST") return;
     let rafId = 0;
-    const tick = () => {
-      const el = arrowRef.current;
-      if (el) {
+    let lastGpsMs = 0;
+    let lastLabel = "";
+    let cachedRoute: [number, number][] = [];
+    const { sizeX, sizeZ, halfX, halfZ } = getTerrainDims(mapData);
+
+    const tick = (now: number) => {
+      const cvs = canvasRef.current;
+      const ctx = cvs?.getContext("2d");
+      const img = imgRef.current;
+      if (cvs && ctx) {
         const inCar = useBoatStore.getState().hubMode !== "ROAMING";
-        const x = inCar ? carPhysics.x : hubPlayerState.x;
-        const z = inCar ? carPhysics.z : hubPlayerState.z;
+        const px = inCar ? carPhysics.x : hubPlayerState.x;
+        const pz = inCar ? carPhysics.z : hubPlayerState.z;
         const rotY = inCar ? carPhysics.rotY : hubPlayerState.rotY;
-        const px = ((x + worldSpan / 2) / worldSpan) * MAP_SIZE;
-        const py = ((z + worldSpan / 2) / worldSpan) * MAP_SIZE;
-        const deg = (-rotY * 180) / Math.PI;
-        el.setAttribute("transform", `translate(${px.toFixed(1)}, ${py.toFixed(1)}) rotate(${deg.toFixed(1)})`);
+
+        if (activePOI && now - lastGpsMs > 450) {
+          lastGpsMs = now;
+          const route = findShortestRoadPath(px, pz, activePOI.x, activePOI.z, mapData.roads);
+          cachedRoute = route.points;
+          const txt =
+            route.distanceM >= 1000
+              ? `${(route.distanceM / 1000).toFixed(1)} km`
+              : `${route.distanceM} m`;
+          if (txt !== lastLabel) {
+            lastLabel = txt;
+            setDistLabel(txt);
+          }
+        } else if (!activePOI) {
+          cachedRoute = [];
+        }
+
+        const scale = MAP_SIZE / (VIEW_WORLD_RADIUS * 2);
+        ctx.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
+        ctx.save();
+        ctx.fillStyle = "#0a2738";
+        ctx.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
+
+        if (img && img.naturalWidth > 0) {
+          const sx = ((px + halfX - VIEW_WORLD_RADIUS) / sizeX) * img.naturalWidth;
+          const sy = ((pz + halfZ - VIEW_WORLD_RADIUS) / sizeZ) * img.naturalHeight;
+          const sw = ((VIEW_WORLD_RADIUS * 2) / sizeX) * img.naturalWidth;
+          const sh = ((VIEW_WORLD_RADIUS * 2) / sizeZ) * img.naturalHeight;
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, MAP_SIZE, MAP_SIZE);
+        }
+
+        if (cachedRoute.length > 1) {
+          ctx.beginPath();
+          cachedRoute.forEach(([rx, rz], i) => {
+            const dx = MAP_SIZE / 2 + (rx - px) * scale;
+            const dy = MAP_SIZE / 2 + (rz - pz) * scale;
+            if (i === 0) ctx.moveTo(dx, dy);
+            else ctx.lineTo(dx, dy);
+          });
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = "rgba(255, 107, 74, 0.4)";
+          ctx.lineWidth = 7;
+          ctx.stroke();
+          ctx.strokeStyle = "#ffd166";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+
+        for (const poi of pois) {
+          const dx = MAP_SIZE / 2 + (poi.x - px) * scale;
+          const dy = MAP_SIZE / 2 + (poi.z - pz) * scale;
+          if (dx < -6 || dx > MAP_SIZE + 6 || dy < -6 || dy > MAP_SIZE + 6) continue;
+          ctx.beginPath();
+          ctx.arc(dx, dy, poi.id === gpsTargetId ? 4.4 : 2.8, 0, Math.PI * 2);
+          ctx.fillStyle = poi.id === gpsTargetId ? "#ff6b4a" : "#fde68a";
+          ctx.fill();
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = "#0f172a";
+          ctx.stroke();
+        }
+
+        ctx.translate(MAP_SIZE / 2, MAP_SIZE / 2);
+        ctx.rotate(-rotY);
+        ctx.beginPath();
+        ctx.moveTo(0, -6.5);
+        ctx.lineTo(4.8, 4.5);
+        ctx.lineTo(0, 2);
+        ctx.lineTo(-4.8, 4.5);
+        ctx.closePath();
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "#0f172a";
+        ctx.stroke();
+        ctx.restore();
       }
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [hasEntered, gamePhase, worldSpan]);
+  }, [hasEntered, gamePhase, activePOI, pois, gpsTargetId, mapData]);
 
   if (!hasEntered || gamePhase !== "HUB_FOREST") return null;
 
-  const { spawn, boatYard, riverDock, overlooks } = mapData.landmarks;
-  const [spX, spY] = toSvg(spawn.x, spawn.z);
-  const [yardX, yardY] = toSvg(boatYard.x, boatYard.z);
-  const [dockX, dockY] = toSvg(riverDock.x, riverDock.z);
-
   return (
-    <div
-      style={{
-        position: "fixed",
-        top: 62,
-        left: 18,
-        zIndex: 28,
-        pointerEvents: "none",
-        width: MAP_SIZE,
-        height: MAP_SIZE,
-        borderRadius: 999,
-        overflow: "hidden",
-        border: `2px solid ${boatReadyAtDock ? "rgba(74, 222, 128, 0.72)" : "rgba(251, 191, 36, 0.65)"}`,
-        background: "rgba(9, 25, 36, 0.8)",
-        backdropFilter: "blur(10px)",
-        boxShadow: "0 10px 28px rgba(0, 0, 0, 0.42)",
-      }}
-    >
-      <svg width={MAP_SIZE} height={MAP_SIZE} viewBox={`0 0 ${MAP_SIZE} ${MAP_SIZE}`}>
-        <rect width={MAP_SIZE} height={MAP_SIZE} fill="#26402f" />
-        {roadPaths.map((d, i) => (
-          <path
-            key={i}
-            d={d}
-            fill="none"
-            stroke={boatReadyAtDock ? "#4ade80" : "#e2e8f0"}
-            strokeWidth={2.8}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            opacity={0.92}
-          />
-        ))}
-        {overlooks.map((ov, i) => {
-          const [ox, oy] = toSvg(ov.x, ov.z);
-          return <circle key={i} cx={ox} cy={oy} r={2.8} fill="#38bdf8" />;
-        })}
-        <circle cx={spX} cy={spY} r={3.2} fill="#38bdf8" stroke="#0f172a" strokeWidth={1} />
-        <circle cx={yardX} cy={yardY} r={4.2} fill="#fbbf24" stroke="#0f172a" strokeWidth={1.2} />
-        <circle cx={dockX} cy={dockY} r={4.2} fill="#4ade80" stroke="#0f172a" strokeWidth={1.2} />
-        <g ref={arrowRef} transform={`translate(${spX}, ${spY})`}>
-          <polygon points="0,-6 4.5,4.5 0,2 -4.5,4.5" fill="#ffffff" stroke="#0f172a" strokeWidth={0.9} />
-        </g>
-      </svg>
+    <div style={{ position: "fixed", top: 60, left: 18, zIndex: 28, fontFamily: "system-ui, -apple-system, sans-serif" }}>
+      <button
+        type="button"
+        onClick={() => setField("worldMapOpen", true)}
+        title="Open GPS Route Map (M)"
+        style={{
+          padding: 0,
+          width: MAP_SIZE,
+          height: MAP_SIZE,
+          borderRadius: 999,
+          overflow: "hidden",
+          cursor: "pointer",
+          border: `2px solid ${activePOI ? "rgba(255, 209, 102, 0.88)" : boatReadyAtDock ? "rgba(74, 222, 128, 0.72)" : "rgba(56, 189, 248, 0.65)"}`,
+          background: "#0a2738",
+          boxShadow: "0 10px 28px rgba(0, 0, 0, 0.48)",
+          display: "block",
+        }}
+      >
+        <canvas ref={canvasRef} width={MAP_SIZE} height={MAP_SIZE} style={{ width: MAP_SIZE, height: MAP_SIZE, display: "block" }} />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setField("worldMapOpen", true)}
+        style={{
+          marginTop: 6,
+          padding: "4px 10px",
+          borderRadius: 999,
+          border: "1px solid rgba(255, 209, 102, 0.48)",
+          background: "rgba(9, 17, 30, 0.86)",
+          backdropFilter: "blur(10px)",
+          color: "#fef3c7",
+          fontSize: 10,
+          fontWeight: 700,
+          cursor: "pointer",
+          whiteSpace: "nowrap",
+          display: "block",
+          maxWidth: 214,
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+        }}
+      >
+        {activePOI ? `📍 ${activePOI.name} — ${distLabel || "..."}` : "🗺 Open GPS Map (M)"}
+      </button>
     </div>
   );
 }

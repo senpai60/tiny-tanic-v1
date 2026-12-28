@@ -11,7 +11,7 @@ import { useForestMapStore } from "../../../store/useForestMapStore";
 import { useMultiplayerStore } from "../../../store/useMultiplayerStore";
 import { damp, dampAngle } from "../../../utils/math";
 import { extractNormalizedCarParts } from "../../../utils/splitCarWheels";
-import { getTerrainHeight } from "../../../world/terrainUtils";
+import { getSurfaceHeight, getTerrainDims } from "../../../world/terrainUtils";
 import { StylizedCharacterMesh } from "../parts/Character";
 
 // ---------- Easy 1-Line Orientation & Closed-Roof Avatar Tweaks ----------
@@ -22,11 +22,12 @@ const HIDE_AVATAR_INSIDE_CAR = true; // Closed-roof SUV: prevent clipping throug
 const DRIVER_SEAT_OFFSET: [number, number, number] = [-0.45, 0.72, 0.15];
 const PASSENGER_SEAT_OFFSET: [number, number, number] = [0.45, 0.72, 0.15];
 
-const MAX_CAR_SPEED = 11.8; // Scenic unhurried SUV cruise across the grand ~1,774u island road trip
-const MAX_REVERSE_SPEED = -5.5;
-const CAR_ACCEL = 11.0;
-const CAR_DRAG = 2.8;
-const CAR_TURN_RATE = 2.0;
+const MAX_CAR_SPEED = 22.0; // Punchy Forza Horizon-style road-trip cruise (~80 KM/H readout)
+const MAX_REVERSE_SPEED = -7.5;
+const CAR_ACCEL = 16.5;
+const CAR_BRAKE = 26.0;
+const CAR_DRAG = 2.1;
+const CAR_TURN_RATE = 2.15;
 const CAR_SEND_MS = 50; // ~20Hz
 
 class CarErrorBoundary extends Component<
@@ -151,8 +152,8 @@ function CarGLBBody({
     const steer = wheelSteerRef.current;
     const raining = useBoatStore.getState().isRaining;
     const alpha = 1 - Math.exp(-3.0 * Math.min(delta, 0.05));
-    const targetRough = raining ? 0.15 : 0.42;
-    const targetEnv = raining ? 1.5 : 0.8;
+    const targetRough = raining ? 0.28 : 0.52;
+    const targetEnv = 0.65; // Clamped so white SUV paint stays crisp and never blows out!
 
     for (let i = 0; i < bodyMeshRefs.current.length; i++) {
       const bm = bodyMeshRefs.current[i];
@@ -272,7 +273,9 @@ export default function HubCar() {
     const store = useBoatStore.getState();
     const mp = useMultiplayerStore.getState();
     const mapData = useForestMapStore.getState().mapData;
-    const halfBound = mapData.terrain.size / 2 - 8;
+    const { halfX, halfZ } = getTerrainDims(mapData);
+    const boundX = halfX - 10;
+    const boundZ = halfZ - 10;
 
     const isLocalDriver = store.hubMode === "CAR_DRIVER";
     const remoteDriverActive =
@@ -289,42 +292,51 @@ export default function HubCar() {
       // Sample incline slope drag (slightly slower uphill, smooth coasting downhill!)
       const sinR = Math.sin(carPhysics.rotY);
       const cosR = Math.cos(carPhysics.rotY);
-      const hFront = getTerrainHeight(carPhysics.x - sinR * 1.4, carPhysics.z - cosR * 1.4, mapData);
-      const hBack = getTerrainHeight(carPhysics.x + sinR * 1.4, carPhysics.z + cosR * 1.4, mapData);
+      const hFront = getSurfaceHeight(carPhysics.x - sinR * 1.4, carPhysics.z - cosR * 1.4, mapData);
+      const hBack = getSurfaceHeight(carPhysics.x + sinR * 1.4, carPhysics.z + cosR * 1.4, mapData);
       const slope = (hFront - hBack) / 2.8;
 
-      if (throttle !== 0) {
-        carPhysics.speed += throttle * CAR_ACCEL * dt;
+      if (throttle > 0) {
+        // Snappy Forza launch torque tapering smoothly near top speed
+        const curve = 1.0 - Math.pow(Math.max(0, carPhysics.speed) / MAX_CAR_SPEED, 1.5) * 0.45;
+        carPhysics.speed += throttle * CAR_ACCEL * curve * dt;
+      } else if (throttle < 0) {
+        // Strong responsive braking when moving forward, smooth reverse from stop
+        const rate = carPhysics.speed > 0.5 ? CAR_BRAKE : CAR_ACCEL * 0.72;
+        carPhysics.speed += throttle * rate * dt;
       } else {
         carPhysics.speed = damp(carPhysics.speed, 0, CAR_DRAG, dt);
         if (Math.abs(carPhysics.speed) < 0.05) carPhysics.speed = 0;
       }
       // Natural gravity influence along hill incline
-      carPhysics.speed -= slope * 4.2 * dt;
+      carPhysics.speed -= slope * 4.0 * dt;
       carPhysics.speed = Math.max(
         MAX_REVERSE_SPEED,
         Math.min(MAX_CAR_SPEED, carPhysics.speed)
       );
 
-      const speedFactor = Math.min(1, Math.abs(carPhysics.speed) / 3.0);
+      // Speed-sensitive steering: nimble in Pinehaven Town, calm & planted at highway speeds
+      const speedAbs = Math.abs(carPhysics.speed);
+      const lowSpeedRamp = Math.min(1, speedAbs / 2.8);
+      const highSpeedCalm = 1.0 - Math.min(1, speedAbs / MAX_CAR_SPEED) * 0.34;
       const dirSign = carPhysics.speed >= -0.05 ? 1 : -1;
-      carPhysics.rotY += -steer * CAR_TURN_RATE * speedFactor * dirSign * dt;
-      carPhysics.steerAngle = damp(carPhysics.steerAngle, -steer * 0.45, 10, dt);
+      carPhysics.rotY += -steer * CAR_TURN_RATE * lowSpeedRamp * highSpeedCalm * dirSign * dt;
+      carPhysics.steerAngle = damp(carPhysics.steerAngle, -steer * 0.42 * highSpeedCalm, 11, dt);
 
-      carPhysics.x = Math.max(-halfBound, Math.min(halfBound, carPhysics.x - Math.sin(carPhysics.rotY) * carPhysics.speed * dt));
-      carPhysics.z = Math.max(-halfBound, Math.min(halfBound, carPhysics.z - Math.cos(carPhysics.rotY) * carPhysics.speed * dt));
+      carPhysics.x = Math.max(-boundX, Math.min(boundX, carPhysics.x - Math.sin(carPhysics.rotY) * carPhysics.speed * dt));
+      carPhysics.z = Math.max(-boundZ, Math.min(boundZ, carPhysics.z - Math.cos(carPhysics.rotY) * carPhysics.speed * dt));
 
       // 4-wheel corner terrain height sampling for realistic climbing pitch & roll!
       const s = Math.sin(carPhysics.rotY);
       const c = Math.cos(carPhysics.rotY);
       const hw = 0.85;
       const hl = 1.45;
-      const hFL = getTerrainHeight(carPhysics.x - s * hl - c * hw, carPhysics.z - c * hl + s * hw, mapData);
-      const hFR = getTerrainHeight(carPhysics.x - s * hl + c * hw, carPhysics.z - c * hl - s * hw, mapData);
-      const hRL = getTerrainHeight(carPhysics.x + s * hl - c * hw, carPhysics.z + c * hl + s * hw, mapData);
-      const hRR = getTerrainHeight(carPhysics.x + s * hl + c * hw, carPhysics.z + c * hl - s * hw, mapData);
+      const hFL = getSurfaceHeight(carPhysics.x - s * hl - c * hw, carPhysics.z - c * hl + s * hw, mapData);
+      const hFR = getSurfaceHeight(carPhysics.x - s * hl + c * hw, carPhysics.z - c * hl - s * hw, mapData);
+      const hRL = getSurfaceHeight(carPhysics.x + s * hl - c * hw, carPhysics.z + c * hl + s * hw, mapData);
+      const hRR = getSurfaceHeight(carPhysics.x + s * hl + c * hw, carPhysics.z + c * hl - s * hw, mapData);
 
-      const targetY = (hFL + hFR + hRL + hRR) / 4;
+      const targetY = (hFL + hFR + hRL + hRR) / 4 + 0.14;
       const targetSlopePitch = Math.atan2((hFL + hFR - hRL - hRR) / 2, hl * 2);
       const targetSlopeRoll = Math.atan2((hFL + hRL - hFR - hRR) / 2, hw * 2);
 
@@ -370,7 +382,7 @@ export default function HubCar() {
     } else {
       carPhysics.speed = damp(carPhysics.speed, 0, CAR_DRAG * 1.4, dt);
       carPhysics.steerAngle = damp(carPhysics.steerAngle, 0, 8, dt);
-      carPhysics.y = damp(carPhysics.y, getTerrainHeight(carPhysics.x, carPhysics.z, mapData), 10, dt);
+      carPhysics.y = damp(carPhysics.y, getSurfaceHeight(carPhysics.x, carPhysics.z, mapData) + 0.14, 10, dt);
     }
 
     // Real 4-wheel rolling spin (forward -Z means negative rotation.x!) + front steering pivot
@@ -423,12 +435,12 @@ export default function HubCar() {
                 emissiveIntensity={1.9}
               />
             </mesh>
-            <mesh position={[0, -0.36, -3.4]} rotation={[Math.PI / 2 - 0.14, 0, 0]}>
-              <coneGeometry args={[1.3, 6.8, 12, 1, true]} />
+            <mesh position={[0, -0.45, -3.2]} rotation={[Math.PI / 2 - 0.18, 0, 0]}>
+              <coneGeometry args={[0.95, 6.0, 12, 1, true]} />
               <meshBasicMaterial
                 color="#fef3c7"
                 transparent
-                opacity={0.055}
+                opacity={0.022}
                 depthWrite={false}
                 blending={THREE.AdditiveBlending}
                 side={THREE.DoubleSide}
@@ -444,20 +456,19 @@ export default function HubCar() {
           decay={2}
         />
 
-        {/* Subtle glowing red rear brake / tail lights */}
-        {([-0.72, 0.72] as const).map((tx, i) => (
-          <mesh key={`tl-${tx}`} position={[tx, 0.92, 2.16]}>
-            <boxGeometry args={[0.28, 0.14, 0.04]} />
-            <meshStandardMaterial
-              ref={(el) => {
-                tailMatRefs.current[i] = el;
-              }}
-              color="#ef4444"
-              emissive="#dc2626"
-              emissiveIntensity={1.1}
-            />
-          </mesh>
-        ))}
+        {/* Built-in GLB taillights look crisp already — keep invisible refs only for compatibility */}
+        <group visible={false}>
+          {([-0.68, 0.68] as const).map((tx, i) => (
+            <mesh key={`tl-${tx}`} position={[tx, 0.94, 2.09]}>
+              <boxGeometry args={[0.14, 0.06, 0.02]} />
+              <meshStandardMaterial
+                ref={(el) => {
+                  tailMatRefs.current[i] = el;
+                }}
+              />
+            </mesh>
+          ))}
+        </group>
 
         {/* Optional interior seated avatars (hidden by default for closed-roof SUV) */}
         {!HIDE_AVATAR_INSIDE_CAR && driverColor && (

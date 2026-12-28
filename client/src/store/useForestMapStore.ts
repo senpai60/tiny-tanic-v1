@@ -25,9 +25,9 @@ const DEFAULT_MAP = rawDefaultMap as unknown as ForestMapData;
 
 function cloneMap(m: ForestMapData): ForestMapData {
   return {
+    ...m,
     terrain: {
-      size: m.terrain.size,
-      segments: m.terrain.segments,
+      ...m.terrain,
       heights: m.terrain.heights.slice(),
     },
     roads: m.roads.map((r) => ({
@@ -36,6 +36,8 @@ function cloneMap(m: ForestMapData): ForestMapData {
     })),
     props: {
       trees: m.props.trees.map((t) => ({ ...t })),
+      sakuraTrees: m.props.sakuraTrees?.map((t) => ({ ...t })),
+      saplings: m.props.saplings?.map((t) => ({ ...t })),
       rocks: m.props.rocks.map((r) => ({ ...r })),
       bushes: m.props.bushes.map((b) => ({ ...b })),
     },

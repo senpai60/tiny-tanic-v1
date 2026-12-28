@@ -42,6 +42,13 @@ const DEFAULT_BOAT_STATE = {
   gamePhase: "HUB_FOREST",
   selectedRoute: "pine_canyon",
   boatReadyAtDock: false,
+  tripPrep: {
+    coffeePickedUp: false,
+    groceriesBought: false,
+    overlookVisited: false,
+    boatPlanned: false,
+    readyToLaunch: false,
+  },
   inventory: [],
   collectedDropIds: [],
   isAnchored: false,
@@ -52,7 +59,7 @@ const DEFAULT_BOAT_STATE = {
   radio: { isPlaying: false, trackIndex: 0 },
   woodColor: "#a0522d",
   boatName: "Tiny Tanic",
-  timeOfDay: "sunset",
+  timeOfDay: "day",
   isCooking: false,
   lightOn: true,
   currentChunkIndex: 0,
@@ -103,6 +110,7 @@ function normalizeName(raw) {
 function cloneDefaultBoatState() {
   return {
     ...DEFAULT_BOAT_STATE,
+    tripPrep: { ...DEFAULT_BOAT_STATE.tripPrep },
     inventory: [],
     collectedDropIds: [],
     radio: { isPlaying: false, trackIndex: 0 },
@@ -123,7 +131,7 @@ function getOrCreateRoom(roomId) {
       boatState: cloneDefaultBoatState(),
       boatTransform: { x: 0, z: 0, rotY: 0, speed: 0 },
       carState: { driverId: null, passengerId: null },
-      carTransform: { x: -115, y: 3, z: 204, rotY: -0.1, pitch: 0, roll: 0, speed: 0, steerAngle: 0 },
+      carTransform: { x: -416, y: 5, z: 100, rotY: -1.57, pitch: 0, roll: 0, speed: 0, steerAngle: 0 },
     };
   }
   return rooms[roomId];
@@ -225,6 +233,16 @@ function sanitizePatch(room, socketId, rawPatch) {
   }
   if (typeof rawPatch.boatReadyAtDock === "boolean") {
     clean.boatReadyAtDock = rawPatch.boatReadyAtDock;
+  }
+  if (rawPatch.tripPrep && typeof rawPatch.tripPrep === "object") {
+    const prev = room.boatState.tripPrep || DEFAULT_BOAT_STATE.tripPrep;
+    clean.tripPrep = {
+      coffeePickedUp: Boolean(rawPatch.tripPrep.coffeePickedUp ?? prev.coffeePickedUp),
+      groceriesBought: Boolean(rawPatch.tripPrep.groceriesBought ?? prev.groceriesBought),
+      overlookVisited: Boolean(rawPatch.tripPrep.overlookVisited ?? prev.overlookVisited),
+      boatPlanned: Boolean(rawPatch.tripPrep.boatPlanned ?? prev.boatPlanned),
+      readyToLaunch: Boolean(rawPatch.tripPrep.readyToLaunch ?? prev.readyToLaunch),
+    };
   }
   if (Array.isArray(rawPatch.inventory)) {
     const uniq = new Set(
@@ -439,10 +457,10 @@ io.on("connection", (socket) => {
         room.boatState.boatReadyAtDock
       ) {
         room.carTransform = {
-          x: 108,
-          y: 22,
-          z: -5,
-          rotY: -0.7,
+          x: 505,
+          y: 2,
+          z: -215,
+          rotY: -1.57,
           pitch: 0,
           roll: 0,
           speed: 0,
@@ -453,10 +471,10 @@ io.on("connection", (socket) => {
         playerIds.forEach((id, idx) => {
           const zOffset = idx * 1.8;
           spawns[id] = {
-            x: 104,
-            z: -2 + zOffset,
-            rotY: -0.7,
-            camYaw: -0.7,
+            x: 498,
+            z: -210 + zOffset,
+            rotY: -1.57,
+            camYaw: -1.57,
           };
           room.players[id].localX = spawns[id].x;
           room.players[id].localY = 0;

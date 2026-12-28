@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
-  GROUND_NORMAL_SCALE,
-  useGroundPBR,
+  ASPHALT_NORMAL_SCALE,
+  GRAVEL_NORMAL_SCALE,
+  useAsphaltPBR,
+  useGravelPBR,
 } from "../hooks/usePBRTextures";
 import { useBoatStore } from "../store/useBoatStore";
 import { useForestMapStore } from "../store/useForestMapStore";
@@ -109,12 +111,8 @@ function buildRoadRibbon(road: RoadDef, mapData: ForestMapData): THREE.BufferGeo
     const lz = p.z - p.nz * half;
     const rx = p.x + p.nx * half;
     const rz = p.z + p.nz * half;
-    const terrainY = Math.max(
-      getTerrainHeight(p.x, p.z, mapData),
-      getTerrainHeight(lx, lz, mapData) - 0.12,
-      getTerrainHeight(rx, rz, mapData) - 0.12
-    );
-    const y = Math.max(p.y, terrainY) + 0.16;
+    // Match getSurfaceHeight exactly: use centerline terrain (never cliff-edge walls that cause wavy humps!)
+    const y = Math.max(p.y, getTerrainHeight(p.x, p.z, mapData)) + 0.16;
     positions[vIdx] = lx;
     positions[vIdx + 1] = y;
     positions[vIdx + 2] = lz;
@@ -164,7 +162,8 @@ function RoadMesh({
   asphaltMap: THREE.CanvasTexture;
   tarmacMap: THREE.CanvasTexture;
 }) {
-  const groundPBR = useGroundPBR(1, 1);
+  const asphaltPBR = useAsphaltPBR(1, 1);
+  const gravelPBR = useGravelPBR(1, 1);
   const mapData = useForestMapStore((s) => s.mapData);
   const terrainVersion = useForestMapStore((s) => s.terrainVersion);
   const matRef = useRef<THREE.MeshStandardMaterial>(null);
@@ -182,31 +181,33 @@ function RoadMesh({
     if (!m) return;
     const raining = useBoatStore.getState().isRaining;
     const alpha = 1 - Math.exp(-3.0 * Math.min(delta, 0.05));
-    const dryR = road.surface === "gravel" ? 0.94 : 0.78;
-    const wetR = road.surface === "gravel" ? 0.44 : 0.26;
+    const dryR = road.surface === "gravel" ? 0.94 : 0.82;
+    const wetR = road.surface === "gravel" ? 0.46 : 0.28;
     const targetR = raining ? wetR : dryR;
-    const targetEnv = raining ? 1.4 : 0.85;
+    const targetEnv = raining ? 1.25 : 0.72;
     m.roughness += (targetR - m.roughness) * alpha;
     m.envMapIntensity += (targetEnv - m.envMapIntensity) * alpha;
   });
 
   const surface: RoadSurface = road.surface;
+  const isGravel = surface === "gravel";
   const map =
     surface === "asphalt_yellow"
       ? asphaltMap
       : surface === "alpine_tarmac"
         ? tarmacMap
-        : groundPBR.map;
+        : gravelPBR.map;
 
   return (
     <mesh geometry={geo} receiveShadow>
       <meshStandardMaterial
         ref={matRef}
-        color={surface === "gravel" ? "#b69c78" : "#ffffff"}
+        color={isGravel ? "#d8c4a6" : "#ffffff"}
         map={map}
-        normalMap={surface === "gravel" ? groundPBR.normalMap : undefined}
-        normalScale={surface === "gravel" ? GROUND_NORMAL_SCALE : undefined}
-        roughness={surface === "gravel" ? 0.94 : 0.78}
+        normalMap={isGravel ? gravelPBR.normalMap : asphaltPBR.normalMap}
+        normalScale={isGravel ? GRAVEL_NORMAL_SCALE : ASPHALT_NORMAL_SCALE}
+        roughnessMap={isGravel ? gravelPBR.roughnessMap : asphaltPBR.roughnessMap}
+        roughness={isGravel ? 0.94 : 0.82}
         polygonOffset
         polygonOffsetFactor={-2}
         polygonOffsetUnits={-2}
@@ -222,6 +223,7 @@ function RoadMesh({
 export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
   const mapData = useForestMapStore((s) => s.mapData);
   const terrainVersion = useForestMapStore((s) => s.terrainVersion);
+  const asphaltPadPBR = useAsphaltPBR(2, 2);
   const asphaltMap = useMemo(() => createAsphaltTexture("asphalt_yellow"), []);
   const tarmacMap = useMemo(() => createAsphaltTexture("alpine_tarmac"), []);
   const chevronMap = useMemo(() => createChevronSignTexture(), []);
@@ -234,13 +236,66 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
     };
   }, [asphaltMap, tarmacMap, chevronMap]);
 
-  const { guardrails, stoneWalls, chevrons } = useMemo(() => {
+  const { guardrails, stoneWalls, chevrons, junctions } = useMemo(() => {
     const gr: EdgeSegment[] = [];
     const sw: EdgeSegment[] = [];
     const ch: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+    const junc: Array<{ x: number; y: number; z: number; r: number }> = [];
 
-    for (const road of roads) {
-      const pts = sampleRoadSpline(road, 4.5);
+    // Pre-sample all roads once for fast cross-road collision checks & junction detection
+    const allSampled = roads.map((road) => ({
+      road,
+      pts: sampleRoadSpline(road, 4.5),
+    }));
+
+    const hitsBridge = (x: number, z: number): boolean =>
+      Math.hypot(x + 159.1, z - 168.8) < 20 ||
+      Math.hypot(x + 455.0, z - 45.0) < 16 ||
+      Math.hypot(x - 465.2, z + 97.2) < 25;
+
+    const hitsAnyOtherRoad = (x: number, z: number, ownerIdx: number): boolean => {
+      if (hitsBridge(x, z)) return true;
+      for (let oi = 0; oi < allSampled.length; oi++) {
+        if (oi === ownerIdx) continue;
+        const other = allSampled[oi];
+        const minClear = other.road.width * 0.65 + 4.0;
+        for (let k = 0; k < other.pts.length; k++) {
+          const op = other.pts[k];
+          if (Math.hypot(x - op.x, z - op.z) < minClear) return true;
+        }
+      }
+      return false;
+    };
+
+    // Detect road intersections so we place clean circular paved junction pads (no harsh centerline clipping!)
+    for (let a = 0; a < allSampled.length; a++) {
+      for (let b = a + 1; b < allSampled.length; b++) {
+        const ga = allSampled[a];
+        const gb = allSampled[b];
+        for (let i = 0; i < ga.pts.length; i += 2) {
+          const pa = ga.pts[i];
+          for (let j = 0; j < gb.pts.length; j += 2) {
+            const pb = gb.pts[j];
+            if (Math.hypot(pa.x - pb.x, pa.z - pb.z) < 8.5) {
+              const mx = (pa.x + pb.x) / 2;
+              const mz = (pa.z + pb.z) / 2;
+              if (!junc.some((existing) => Math.hypot(existing.x - mx, existing.z - mz) < 16)) {
+                const rad = Math.max(ga.road.width, gb.road.width) * 0.72 + 1.8;
+                junc.push({
+                  x: mx,
+                  y: Math.max((pa.y + pb.y) / 2, getTerrainHeight(mx, mz, mapData)) + 0.19,
+                  z: mz,
+                  r: rad,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (let rIdx = 0; rIdx < allSampled.length; rIdx++) {
+      const { road, pts } = allSampled[rIdx];
       const off = road.width / 2 + 0.55;
 
       for (let i = 0; i < pts.length - 1; i++) {
@@ -254,43 +309,39 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
         const segLen = Math.hypot(dx, dz) + 0.12;
         const rotY = Math.atan2(dx, dz);
 
-        if (road.leftEdge === "guardrail") {
-          gr.push({
-            x: midX - a.nx * off,
-            y: midY + 0.62,
-            z: midZ - a.nz * off,
-            rotY,
-            len: segLen,
-          });
-        } else if (road.leftEdge === "stone_wall") {
-          sw.push({
-            x: midX - a.nx * (off + 0.15),
-            y: midY + 0.58,
-            z: midZ - a.nz * (off + 0.15),
-            rotY,
-            len: segLen,
-          });
+        const lx = midX - a.nx * off;
+        const lz = midZ - a.nz * off;
+        if (!hitsAnyOtherRoad(lx, lz, rIdx)) {
+          if (road.leftEdge === "guardrail") {
+            gr.push({ x: lx, y: midY + 0.62, z: lz, rotY, len: segLen });
+          } else if (road.leftEdge === "stone_wall") {
+            sw.push({
+              x: midX - a.nx * (off + 0.15),
+              y: midY + 0.58,
+              z: midZ - a.nz * (off + 0.15),
+              rotY,
+              len: segLen,
+            });
+          }
         }
 
-        if (road.rightEdge === "guardrail") {
-          gr.push({
-            x: midX + a.nx * off,
-            y: midY + 0.62,
-            z: midZ + a.nz * off,
-            rotY,
-            len: segLen,
-          });
-        } else if (road.rightEdge === "stone_wall") {
-          sw.push({
-            x: midX + a.nx * (off + 0.15),
-            y: midY + 0.58,
-            z: midZ + a.nz * (off + 0.15),
-            rotY,
-            len: segLen,
-          });
+        const rx = midX + a.nx * off;
+        const rz = midZ + a.nz * off;
+        if (!hitsAnyOtherRoad(rx, rz, rIdx)) {
+          if (road.rightEdge === "guardrail") {
+            gr.push({ x: rx, y: midY + 0.62, z: rz, rotY, len: segLen });
+          } else if (road.rightEdge === "stone_wall") {
+            sw.push({
+              x: midX + a.nx * (off + 0.15),
+              y: midY + 0.58,
+              z: midZ + a.nz * (off + 0.15),
+              rotY,
+              len: segLen,
+            });
+          }
         }
 
-        // Auto yellow/black roadside curve chevron posts on outer edge of sharp bends
+        // Auto yellow/black roadside curve chevron posts on outer edge of sharp bends (strictly off other roads)
         if (road.chevrons && i > 0 && i % 2 === 0 && i < pts.length - 2) {
           const prev = pts[i - 1];
           const cross = prev.tx * a.tz - prev.tz * a.tx;
@@ -301,18 +352,20 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
             const signOff = road.width / 2 + 1.25;
             const sx = a.x + a.nx * outerSide * signOff;
             const sz = a.z + a.nz * outerSide * signOff;
-            ch.push({
-              x: sx,
-              y: Math.max(a.y, getTerrainHeight(sx, sz, mapData)) + 1.45,
-              z: sz,
-              rotY: Math.atan2(-a.tx, -a.tz),
-            });
+            if (!hitsAnyOtherRoad(sx, sz, rIdx)) {
+              ch.push({
+                x: sx,
+                y: Math.max(a.y, getTerrainHeight(sx, sz, mapData)) + 1.45,
+                z: sz,
+                rotY: Math.atan2(-a.tx, -a.tz),
+              });
+            }
           }
         }
       }
     }
 
-    return { guardrails: gr, stoneWalls: sw, chevrons: ch };
+    return { guardrails: gr, stoneWalls: sw, chevrons: ch, junctions: junc };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roads, terrainVersion]);
 
@@ -365,10 +418,33 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
         />
       ))}
 
+      {/* Clean circular paved intersection pads so centerlines never harshly clip */}
+      {junctions.map((jc, i) => (
+        <mesh
+          key={`junc-${i}`}
+          position={[jc.x, jc.y, jc.z]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          receiveShadow
+        >
+          <circleGeometry args={[jc.r, 20]} />
+          <meshStandardMaterial
+            color="#9fa6b2"
+            map={asphaltPadPBR.map}
+            normalMap={asphaltPadPBR.normalMap}
+            normalScale={ASPHALT_NORMAL_SCALE}
+            roughnessMap={asphaltPadPBR.roughnessMap}
+            roughness={0.82}
+            polygonOffset
+            polygonOffsetFactor={-3}
+            polygonOffsetUnits={-3}
+          />
+        </mesh>
+      ))}
+
       {guardrails.length > 0 && (
         <instancedMesh ref={grRef} args={[undefined, undefined, guardrails.length]} castShadow receiveShadow>
           <boxGeometry args={[0.2, 0.34, 1]} />
-          <meshStandardMaterial color="#8c6d4f" roughness={0.85} metalness={0.18} />
+          <meshStandardMaterial color="#e8eef5" roughness={0.48} metalness={0.22} />
         </instancedMesh>
       )}
 

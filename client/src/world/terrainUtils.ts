@@ -30,15 +30,67 @@ export interface OverlookMarker extends LandmarkPose {
   name: string;
 }
 
+export type POIKind =
+  | "coffee"
+  | "grocery"
+  | "gas"
+  | "picnic"
+  | "waterfall"
+  | "overlook"
+  | "boatYard"
+  | "riverDock";
+
+export interface MapPOI {
+  id: string;
+  name: string;
+  tagline: string;
+  kind: POIKind;
+  x: number;
+  z: number;
+  rotY: number;
+  zone: string;
+}
+
+export interface MapZoneLabel {
+  name: string;
+  x: number;
+  z: number;
+}
+
+export interface TownBuilding {
+  x: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  rotY: number;
+  wallColor: string;
+  roofColor: string;
+  style: "house" | "shop" | "cabin";
+}
+
+export interface SidewalkRect {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+}
+
 export interface ForestMapData {
   terrain: {
     size: number;
     segments: number;
+    sizeX?: number;
+    sizeZ?: number;
+    segmentsX?: number;
+    segmentsZ?: number;
     heights: number[];
   };
   roads: RoadDef[];
   props: {
     trees: PropEntry[];
+    sakuraTrees?: PropEntry[];
+    saplings?: PropEntry[];
     rocks: PropEntry[];
     bushes: PropEntry[];
   };
@@ -47,6 +99,29 @@ export interface ForestMapData {
     boatYard: LandmarkPose;
     riverDock: LandmarkPose;
     overlooks: OverlookMarker[];
+  };
+  pois?: MapPOI[];
+  zones?: MapZoneLabel[];
+  buildings?: TownBuilding[];
+  streetlamps?: Array<{ x: number; z: number }>;
+  sidewalks?: SidewalkRect[];
+}
+
+export function getTerrainDims(mapData: ForestMapData) {
+  const sizeX = mapData.terrain.sizeX ?? mapData.terrain.size;
+  const sizeZ = mapData.terrain.sizeZ ?? mapData.terrain.size;
+  const segmentsX = mapData.terrain.segmentsX ?? mapData.terrain.segments;
+  const segmentsZ = mapData.terrain.segmentsZ ?? mapData.terrain.segments;
+  return {
+    sizeX,
+    sizeZ,
+    segmentsX,
+    segmentsZ,
+    halfX: sizeX / 2,
+    halfZ: sizeZ / 2,
+    stride: segmentsX + 1,
+    stepX: sizeX / segmentsX,
+    stepZ: sizeZ / segmentsZ,
   };
 }
 
@@ -90,18 +165,17 @@ export function fbmRidge(x: number, z: number): number {
 }
 
 /**
- * Fast O(1) bilinear terrain height lookup for any world (x, z).
+ * Fast O(1) bilinear terrain height lookup for rectangular (sizeX x sizeZ) or square worlds.
  */
 export function getTerrainHeight(
   x: number,
   z: number,
   mapData: ForestMapData
 ): number {
-  const { size, segments, heights } = mapData.terrain;
-  const half = size / 2;
-  const stride = segments + 1;
-  const gx = Math.max(0, Math.min(segments - 0.0001, ((x + half) / size) * segments));
-  const gz = Math.max(0, Math.min(segments - 0.0001, ((z + half) / size) * segments));
+  const { heights } = mapData.terrain;
+  const { sizeX, sizeZ, segmentsX, segmentsZ, halfX, halfZ, stride } = getTerrainDims(mapData);
+  const gx = Math.max(0, Math.min(segmentsX - 0.0001, ((x + halfX) / sizeX) * segmentsX));
+  const gz = Math.max(0, Math.min(segmentsZ - 0.0001, ((z + halfZ) / sizeZ) * segmentsZ));
   const ix = Math.floor(gx);
   const iz = Math.floor(gz);
   const fx = gx - ix;
@@ -126,12 +200,96 @@ export function getTerrainNormal(
   mapData: ForestMapData,
   out = new THREE.Vector3()
 ): THREE.Vector3 {
-  const step = mapData.terrain.size / mapData.terrain.segments;
-  const hL = getTerrainHeight(x - step, z, mapData);
-  const hR = getTerrainHeight(x + step, z, mapData);
-  const hD = getTerrainHeight(x, z - step, mapData);
-  const hU = getTerrainHeight(x, z + step, mapData);
-  return out.set(hL - hR, 2 * step, hD - hU).normalize();
+  const { stepX, stepZ } = getTerrainDims(mapData);
+  const hL = getTerrainHeight(x - stepX, z, mapData);
+  const hR = getTerrainHeight(x + stepX, z, mapData);
+  const hD = getTerrainHeight(x, z - stepZ, mapData);
+  const hU = getTerrainHeight(x, z + stepZ, mapData);
+  return out.set((hL - hR) / (2 * stepX), 1, (hD - hU) / (2 * stepZ)).normalize();
+}
+
+interface RoadHeightSegment {
+  ax: number;
+  az: number;
+  ay: number;
+  bx: number;
+  bz: number;
+  by: number;
+  hw: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+let cachedRoadSegs: RoadHeightSegment[] = [];
+let cachedRoadsRef: RoadDef[] | null = null;
+let cachedHeightsRef: number[] | null = null;
+
+function getRoadHeightSegments(mapData: ForestMapData): RoadHeightSegment[] {
+  if (
+    cachedRoadsRef === mapData.roads &&
+    cachedHeightsRef === mapData.terrain.heights
+  ) {
+    return cachedRoadSegs;
+  }
+  const segs: RoadHeightSegment[] = [];
+  for (const road of mapData.roads) {
+    const pts = sampleRoadSpline(road, 3.0);
+    const hw = road.width / 2 + 0.35;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const ay = Math.max(a.y, getTerrainHeight(a.x, a.z, mapData)) + 0.16;
+      const by = Math.max(b.y, getTerrainHeight(b.x, b.z, mapData)) + 0.16;
+      segs.push({
+        ax: a.x,
+        az: a.z,
+        ay,
+        bx: b.x,
+        bz: b.z,
+        by,
+        hw,
+        minX: Math.min(a.x, b.x) - hw,
+        maxX: Math.max(a.x, b.x) + hw,
+        minZ: Math.min(a.z, b.z) - hw,
+        maxZ: Math.max(a.z, b.z) + hw,
+      });
+    }
+  }
+  cachedRoadsRef = mapData.roads;
+  cachedHeightsRef = mapData.terrain.heights;
+  cachedRoadSegs = segs;
+  return segs;
+}
+
+/**
+ * Exact drivable / walkable surface height matching BOTH the heightmap terrain
+ * AND the exact rendered RoadSystem ribbon height (prevents Jeep/players from ever
+ * sinking beneath curved roads or canyon trails!).
+ */
+export function getSurfaceHeight(
+  x: number,
+  z: number,
+  mapData: ForestMapData
+): number {
+  let y = getTerrainHeight(x, z, mapData);
+  const segs = getRoadHeightSegments(mapData);
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    if (x < s.minX || x > s.maxX || z < s.minZ || z > s.maxZ) continue;
+    const dx = s.bx - s.ax;
+    const dz = s.bz - s.az;
+    const lenSq = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / lenSq));
+    const px = s.ax + dx * t;
+    const pz = s.az + dz * t;
+    if (Math.hypot(x - px, z - pz) <= s.hw) {
+      const roadY = s.ay + (s.by - s.ay) * t;
+      if (roadY > y) y = roadY;
+    }
+  }
+  return y;
 }
 
 export function applyTerrainBrush(
@@ -143,21 +301,18 @@ export function applyTerrainBrush(
   mode: TerrainBrushMode,
   flattenTargetY = 0
 ): number[] {
-  const { size, segments } = mapData.terrain;
   const heights = mapData.terrain.heights.slice();
-  const stride = segments + 1;
-  const half = size / 2;
-  const step = size / segments;
+  const { segmentsX, segmentsZ, halfX, halfZ, stride, stepX, stepZ } = getTerrainDims(mapData);
 
-  const minIx = Math.max(0, Math.floor((cx - radius + half) / step));
-  const maxIx = Math.min(segments, Math.ceil((cx + radius + half) / step));
-  const minIz = Math.max(0, Math.floor((cz - radius + half) / step));
-  const maxIz = Math.min(segments, Math.ceil((cz + radius + half) / step));
+  const minIx = Math.max(0, Math.floor((cx - radius + halfX) / stepX));
+  const maxIx = Math.min(segmentsX, Math.ceil((cx + radius + halfX) / stepX));
+  const minIz = Math.max(0, Math.floor((cz - radius + halfZ) / stepZ));
+  const maxIz = Math.min(segmentsZ, Math.ceil((cz + radius + halfZ) / stepZ));
 
   for (let iz = minIz; iz <= maxIz; iz++) {
-    const wz = -half + iz * step;
+    const wz = -halfZ + iz * stepZ;
     for (let ix = minIx; ix <= maxIx; ix++) {
-      const wx = -half + ix * step;
+      const wx = -halfX + ix * stepX;
       const dist = Math.hypot(wx - cx, wz - cz);
       if (dist > radius) continue;
       const falloff = Math.pow(1 - dist / radius, 1.8);
@@ -165,7 +320,7 @@ export function applyTerrainBrush(
       const h = heights[idx];
 
       if (mode === "raise") {
-        heights[idx] = round2(Math.min(110, h + strength * falloff * 1.4));
+        heights[idx] = round2(Math.min(180, h + strength * falloff * 1.4));
       } else if (mode === "lower") {
         heights[idx] = round2(Math.max(-18, h - strength * falloff * 1.4));
       } else if (mode === "flatten") {
@@ -176,7 +331,7 @@ export function applyTerrainBrush(
         for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           const nx = ix + dx;
           const nz = iz + dz;
-          if (nx >= 0 && nx <= segments && nz >= 0 && nz <= segments) {
+          if (nx >= 0 && nx <= segmentsX && nz >= 0 && nz <= segmentsZ) {
             sum += mapData.terrain.heights[nz * stride + nx];
             cnt++;
           }
@@ -185,7 +340,7 @@ export function applyTerrainBrush(
         heights[idx] = round2(h + (avg - h) * Math.min(1, falloff * strength * 0.7));
       } else if (mode === "ridge") {
         const n = fbmRidge(wx * 0.022 + 3.1, wz * 0.022 + 7.4);
-        heights[idx] = round2(Math.min(120, h + n * strength * falloff * 2.6));
+        heights[idx] = round2(Math.min(180, h + n * strength * falloff * 2.6));
       }
     }
   }
@@ -256,11 +411,8 @@ export function isPointNearAnyRoad(
  * + smooth embankment falloff outward) so hairpins cut realistic cliffs into mountains!
  */
 export function carveRoadsIntoTerrain(mapData: ForestMapData): number[] {
-  const { size, segments } = mapData.terrain;
   const heights = mapData.terrain.heights.slice();
-  const stride = segments + 1;
-  const half = size / 2;
-  const step = size / segments;
+  const { segmentsX, segmentsZ, halfX, halfZ, stride, stepX, stepZ } = getTerrainDims(mapData);
 
   const samples: Array<{ x: number; y: number; z: number; hw: number; blend: number }> = [];
   for (const road of mapData.roads) {
@@ -273,10 +425,10 @@ export function carveRoadsIntoTerrain(mapData: ForestMapData): number[] {
   }
   if (samples.length === 0) return heights;
 
-  for (let iz = 0; iz <= segments; iz++) {
-    const wz = -half + iz * step;
-    for (let ix = 0; ix <= segments; ix++) {
-      const wx = -half + ix * step;
+  for (let iz = 0; iz <= segmentsZ; iz++) {
+    const wz = -halfZ + iz * stepZ;
+    for (let ix = 0; ix <= segmentsX; ix++) {
+      const wx = -halfX + ix * stepX;
       let bestDist = Infinity;
       let bestSample = samples[0];
 
@@ -456,4 +608,143 @@ export function createAlpineValleyMapData(): ForestMapData {
 
   base.props = { trees, rocks, bushes };
   return base;
+}
+
+export interface RoadRouteResult {
+  points: [number, number][];
+  distanceM: number;
+  estMinutes: number;
+}
+
+/**
+ * Computes shortest path across the interconnected road network using Dijkstra
+ * on sampled road spline vertices (stitching nearby intersections automatically).
+ */
+export function findShortestRoadPath(
+  startX: number,
+  startZ: number,
+  endX: number,
+  endZ: number,
+  roads: RoadDef[]
+): RoadRouteResult {
+  if (roads.length === 0) {
+    const d = Math.hypot(endX - startX, endZ - startZ);
+    return {
+      points: [
+        [startX, startZ],
+        [endX, endZ],
+      ],
+      distanceM: d,
+      estMinutes: Math.max(0.2, d / 780),
+    };
+  }
+
+  interface GNode {
+    x: number;
+    z: number;
+    edges: Array<{ to: number; w: number }>;
+  }
+  const nodes: GNode[] = [];
+  const roadNodeGroups: number[][] = [];
+
+  for (const road of roads) {
+    const pts = sampleRoadSpline(road, 16);
+    const group: number[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const id = nodes.length;
+      nodes.push({ x: pts[i].x, z: pts[i].z, edges: [] });
+      group.push(id);
+      if (i > 0) {
+        const prev = group[i - 1];
+        const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+        nodes[id].edges.push({ to: prev, w: d });
+        nodes[prev].edges.push({ to: id, w: d });
+      }
+    }
+    roadNodeGroups.push(group);
+  }
+
+  // Stitch road intersections & nearby highway merge points
+  const INTERSECT_DIST = 26;
+  for (let a = 0; a < roadNodeGroups.length; a++) {
+    for (let b = a + 1; b < roadNodeGroups.length; b++) {
+      const ga = roadNodeGroups[a];
+      const gb = roadNodeGroups[b];
+      for (const ia of ga) {
+        for (const ib of gb) {
+          const d = Math.hypot(nodes[ia].x - nodes[ib].x, nodes[ia].z - nodes[ib].z);
+          if (d <= INTERSECT_DIST) {
+            nodes[ia].edges.push({ to: ib, w: d });
+            nodes[ib].edges.push({ to: ia, w: d });
+          }
+        }
+      }
+    }
+  }
+
+  // Attach start & end to their nearest road node
+  const nearest = (x: number, z: number): number => {
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < nodes.length; i++) {
+      const d = Math.hypot(nodes[i].x - x, nodes[i].z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  };
+
+  const sNode = nearest(startX, startZ);
+  const eNode = nearest(endX, endZ);
+
+  const n = nodes.length;
+  const dist = new Float64Array(n).fill(Infinity);
+  const prev = new Int32Array(n).fill(-1);
+  const visited = new Uint8Array(n);
+  dist[sNode] = 0;
+
+  for (let step = 0; step < n; step++) {
+    let u = -1;
+    let best = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!visited[i] && dist[i] < best) {
+        best = dist[i];
+        u = i;
+      }
+    }
+    if (u === -1 || u === eNode) break;
+    visited[u] = 1;
+    for (const e of nodes[u].edges) {
+      const nd = dist[u] + e.w;
+      if (nd < dist[e.to]) {
+        dist[e.to] = nd;
+        prev[e.to] = u;
+      }
+    }
+  }
+
+  const pts: [number, number][] = [];
+  if (prev[eNode] !== -1 || sNode === eNode) {
+    let cur = eNode;
+    while (cur !== -1) {
+      pts.push([nodes[cur].x, nodes[cur].z]);
+      cur = prev[cur];
+    }
+    pts.reverse();
+  }
+  const routePts: [number, number][] = [
+    [startX, startZ],
+    ...pts,
+    [endX, endZ],
+  ];
+  let total = 0;
+  for (let i = 1; i < routePts.length; i++) {
+    total += Math.hypot(routePts[i][0] - routePts[i - 1][0], routePts[i][1] - routePts[i - 1][1]);
+  }
+  // Display scaled friendly distance (1 world unit ≈ 1.4 scenic meters; Jeep ~14.5 u/s)
+  const distanceM = Math.round(total * 1.4);
+  const estMinutes = Math.max(0.2, Math.round((total / (14.5 * 60)) * 10) / 10);
+  return { points: routePts, distanceM, estMinutes };
 }

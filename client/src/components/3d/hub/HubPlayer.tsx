@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import * as THREE from "three";
 import { useForestMapStore } from "../../../store/useForestMapStore";
-import { getTerrainHeight } from "../../../world/terrainUtils";
+import { getSurfaceHeight, getTerrainDims } from "../../../world/terrainUtils";
 import { emitPlayerMove } from "../../../network/socketClient";
 import {
   boatInput,
@@ -30,6 +30,7 @@ const MOVE_SEND_MS = 50;
 
 function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
   const photoMode = useBoatStore((state) => state.photoMode);
+  const coffeePickedUp = useBoatStore((state) => state.tripPrep.coffeePickedUp);
   const rootRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
   const leftLegRef = useRef<THREE.Group>(null);
@@ -64,11 +65,11 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
       const targetY =
         typeof target.localY === "number" && target.localY !== 0
           ? target.localY
-          : getTerrainHeight(nx, nz, mapData);
+          : getSurfaceHeight(nx, nz, mapData);
       groundY = THREE.MathUtils.lerp(curRef.current.y, targetY, a);
       curRef.current.y = groundY;
     } else {
-      groundY = getTerrainHeight(curRef.current.x, curRef.current.z, mapData);
+      groundY = getSurfaceHeight(curRef.current.x, curRef.current.z, mapData);
       curRef.current.y = groundY;
     }
 
@@ -112,6 +113,7 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
         rightLegRef={rightLegRef}
         leftArmRef={leftArmRef}
         rightArmRef={rightArmRef}
+        holdingCoffee={coffeePickedUp}
       />
       {!photoMode && (
         <Html
@@ -176,6 +178,7 @@ export default function HubPlayer() {
 
   const players = useMultiplayerStore((state) => state.players);
   const selfId = useMultiplayerStore((state) => state.selfId);
+  const coffeePickedUp = useBoatStore((state) => state.tripPrep.coffeePickedUp);
   const selfColor =
     selfId && players[selfId] ? players[selfId].color : "#2a9d8f";
 
@@ -230,6 +233,12 @@ export default function HubPlayer() {
       const store = useBoatStore.getState();
       if (store.gamePhase !== "HUB_FOREST") return;
       if (useForestMapStore.getState().editorActive) return;
+
+      if (!e.repeat && (e.code === "KeyM" || e.key === "m" || e.key === "M")) {
+        e.preventDefault();
+        store.setField("worldMapOpen", !store.worldMapOpen);
+        return;
+      }
 
       if (!e.repeat && (e.code === "KeyF" || e.key === "f" || e.key === "F")) {
         e.preventDefault();
@@ -350,10 +359,10 @@ export default function HubPlayer() {
         hubPlayerState.isMoving = false;
       }
 
-      // Clamp player cleanly within the 3D terrain world bounds
-      const half = mapData.terrain.size / 2 - 4;
-      hubPlayerState.x = Math.max(-half, Math.min(half, hubPlayerState.x));
-      hubPlayerState.z = Math.max(-half, Math.min(half, hubPlayerState.z));
+      // Clamp player cleanly within the rectangular 1600x1000 terrain world bounds
+      const { halfX, halfZ } = getTerrainDims(mapData);
+      hubPlayerState.x = Math.max(-(halfX - 4), Math.min(halfX - 4, hubPlayerState.x));
+      hubPlayerState.z = Math.max(-(halfZ - 4), Math.min(halfZ - 4, hubPlayerState.z));
 
       // Keep outside Boat Yard cabin solid walls (push out along nearest edge)
       const cabinCX = boatYard.x + 8.5;
@@ -388,10 +397,10 @@ export default function HubPlayer() {
       const onPier =
         Math.abs(localPierX) < 2.7 && localPierZ <= 0.4 && localPierZ >= -18.0;
 
-      const dockBaseY = Math.max(0.2, getTerrainHeight(riverDock.x, riverDock.z, mapData));
+      const dockBaseY = Math.max(0.2, getSurfaceHeight(riverDock.x, riverDock.z, mapData));
       const groundY = onPier
         ? dockBaseY + 0.27
-        : getTerrainHeight(hubPlayerState.x, hubPlayerState.z, mapData);
+        : getSurfaceHeight(hubPlayerState.x, hubPlayerState.z, mapData);
       hubPlayerState.y = groundY;
 
       if (rootRef.current) {
@@ -436,10 +445,31 @@ export default function HubPlayer() {
         hubPlayerState.z - boardZ
       );
 
-      if (store.boatReadyAtDock && distDock <= 4.0) {
+      const pois = mapData.pois ?? [];
+      const coffeePOI = pois.find((p) => p.kind === "coffee");
+      const groceryPOI = pois.find((p) => p.kind === "grocery");
+      const overlookPOI = pois.find((p) => p.kind === "overlook");
+
+      const distCoffee = coffeePOI
+        ? Math.hypot(hubPlayerState.x - coffeePOI.x, hubPlayerState.z - (coffeePOI.z + 5))
+        : Infinity;
+      const distGrocery = groceryPOI
+        ? Math.hypot(hubPlayerState.x - groceryPOI.x, hubPlayerState.z - (groceryPOI.z - 5))
+        : Infinity;
+      const distOverlook = overlookPOI
+        ? Math.hypot(hubPlayerState.x - overlookPOI.x, hubPlayerState.z - overlookPOI.z)
+        : Infinity;
+
+      if (store.boatReadyAtDock && distDock <= 4.6) {
         nextPrompt = "BOARD_BOAT";
-      } else if (distDesk <= 3.6) {
+      } else if (distDesk <= 4.2) {
         nextPrompt = "OPEN_BUILDER";
+      } else if (!store.tripPrep.coffeePickedUp && distCoffee <= 6.2) {
+        nextPrompt = "ORDER_COFFEE";
+      } else if (!store.tripPrep.groceriesBought && distGrocery <= 6.4) {
+        nextPrompt = "BUY_GROCERIES";
+      } else if (!store.tripPrep.overlookVisited && distOverlook <= 5.5) {
+        nextPrompt = "DISCOVER_OVERLOOK";
       } else if (distCar <= CAR_INTERACT_RADIUS) {
         const driverTaken =
           mp.carState.driverId !== null && mp.carState.driverId !== mp.selfId;
@@ -478,6 +508,7 @@ export default function HubPlayer() {
           rightLegRef={rightLegRef}
           leftArmRef={leftArmRef}
           rightArmRef={rightArmRef}
+          holdingCoffee={coffeePickedUp}
         />
       </group>
       {remotes.map((p) => (

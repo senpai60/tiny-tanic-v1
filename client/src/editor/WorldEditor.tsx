@@ -12,6 +12,7 @@ import type {
   LandmarkTarget,
   PropBrushKind,
 } from "../store/useForestMapStore";
+import { generatePinehavenOpenWorldMap } from "../world/generateOpenWorldMap";
 import {
   carveRoadsIntoTerrain,
   createAlpineValleyMapData,
@@ -300,10 +301,20 @@ export default function WorldEditor() {
             <button type="button" onClick={() => replaceMapData(createFlatMapData())} style={{ ...btn(), flex: 1 }}>
               Clear Flat
             </button>
-            <button type="button" onClick={() => replaceMapData(createAlpineValleyMapData())} style={{ ...btn(true, "#2a9d8f"), flex: 1 }}>
+            <button type="button" onClick={() => replaceMapData(createAlpineValleyMapData())} style={{ ...btn(), flex: 1 }}>
               Alpine Valley
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              replaceMapData(generatePinehavenOpenWorldMap());
+              flash("Reset to Pinehaven 1000x1000 Open World!");
+            }}
+            style={{ ...btn(true, "#2a9d8f"), padding: "8px 10px", fontWeight: 700 }}
+          >
+            Reset to Pinehaven Open World
+          </button>
         </div>
       )}
 

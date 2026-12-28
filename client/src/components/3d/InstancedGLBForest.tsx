@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { IS_MOBILE_GPU } from "../../utils/device";
 
 const TREE_MODEL_PATH = "/models/pine_tree.glb";
+const SAKURA_MODEL_PATH = "/models/sakura_tree.glb";
 const TARGET_TREE_HEIGHT = 12.0;
 
 export interface TreeInstanceItem {
@@ -46,7 +47,12 @@ function isFoliageMaterial(mat: THREE.Material, meshName: string): boolean {
     label.includes("foliage") ||
     label.includes("branch") ||
     label.includes("pine") ||
-    label.includes("frond")
+    label.includes("frond") ||
+    label.includes("sakura") ||
+    label.includes("blossom") ||
+    label.includes("petal") ||
+    label.includes("flower") ||
+    label.includes("cherry")
   ) {
     return true;
   }
@@ -65,11 +71,12 @@ function cloneAndFixMaterial(
 
   if (std.isMeshStandardMaterial) {
     if (foliage) {
-      std.alphaTest = 0.5;
+      // Lower alphaTest keeps distant mipmapped pine needles & sakura blossoms lush and full!
+      std.alphaTest = 0.24;
       std.transparent = false;
       std.depthWrite = true;
       std.side = THREE.DoubleSide;
-      std.roughness = 0.9;
+      std.roughness = 0.85;
       std.envMapIntensity = 0.6;
     } else {
       std.roughness = Math.max(0.85, std.roughness ?? 0.9);
@@ -83,16 +90,22 @@ function cloneAndFixMaterial(
 
 function InstancedPineInner({
   instances,
+  modelPath = TREE_MODEL_PATH,
+  targetHeight = TARGET_TREE_HEIGHT,
+  palette = "pine",
   castShadow = !IS_MOBILE_GPU,
   receiveShadow = true,
   baseScale = 1,
 }: {
   instances: TreeInstanceItem[];
+  modelPath?: string;
+  targetHeight?: number;
+  palette?: "pine" | "sakura";
   castShadow?: boolean;
   receiveShadow?: boolean;
   baseScale?: number;
 }) {
-  const gltf = useGLTF(TREE_MODEL_PATH, true);
+  const gltf = useGLTF(modelPath, true);
   const meshRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
 
   // Extract all sub-meshes once, baking local-to-root world transform + height normalization
@@ -107,7 +120,7 @@ function InstancedPineInner({
     bounds.getCenter(center);
 
     const height = Math.max(0.01, size.y);
-    const normScale = TARGET_TREE_HEIGHT / height;
+    const normScale = targetHeight / height;
 
     // Ground trunk bottom strictly at y = 0, centered on X/Z
     const normMatrix = new THREE.Matrix4().compose(
@@ -147,7 +160,7 @@ function InstancedPineInner({
     });
 
     return extracted;
-  }, [gltf.scene]);
+  }, [gltf.scene, targetHeight]);
 
   useEffect(() => {
     return () => {
@@ -178,11 +191,16 @@ function InstancedPineInner({
 
         const t = it.tint ?? (Math.sin(i * 17.3) * 0.5 + 0.5);
         if (part.isFoliage) {
-          // Subtle natural pine green shade variance so trees don't look copy-pasted
-          color.setHSL(0.32 + (t - 0.5) * 0.04, 0.08 + t * 0.08, 0.86 + (t - 0.5) * 0.22);
+          if (palette === "sakura") {
+            // Preserve the GLB's own blossom texture with gentle warm blush variation
+            color.setHSL(0.95 + (t - 0.5) * 0.04, 0.08 + t * 0.08, 0.94 + (t - 0.5) * 0.1);
+          } else {
+            // Natural realistic deep evergreen pine needles catching warm sunset light
+            color.setHSL(0.31 + (t - 0.5) * 0.05, 0.14 + t * 0.1, 0.84 + (t - 0.5) * 0.22);
+          }
         } else {
-          // Subtle bark tone variance
-          color.setHSL(0.07, 0.06, 0.88 + (t - 0.5) * 0.16);
+          // Realistic warm cedar/cherry bark shade variance
+          color.setHSL(0.06, 0.08, 0.88 + (t - 0.5) * 0.14);
         }
         im.setColorAt(i, color);
       }
@@ -191,7 +209,7 @@ function InstancedPineInner({
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.computeBoundingSphere();
     });
-  }, [parts, instances, baseScale]);
+  }, [parts, instances, baseScale, palette]);
 
   if (instances.length === 0 || parts.length === 0) return null;
 
@@ -204,8 +222,8 @@ function InstancedPineInner({
             meshRefs.current[i] = el;
           }}
           args={[part.geometry, part.material, instances.length]}
-          castShadow={castShadow}
-          receiveShadow={receiveShadow}
+          castShadow={part.isFoliage ? castShadow && !IS_MOBILE_GPU : castShadow}
+          receiveShadow={part.isFoliage ? false : receiveShadow}
           frustumCulled={false}
         />
       ))}
@@ -214,16 +232,22 @@ function InstancedPineInner({
 }
 
 /**
- * Ultra-optimized shared InstancedMesh forest renderer for /models/pine_tree.glb.
- * Renders only ~2 draw calls total regardless of tree count!
+ * Ultra-optimized shared InstancedMesh forest renderer for /models/pine_tree.glb
+ * and /models/sakura_tree.glb. Renders only ~2 draw calls total per model!
  */
 export default function InstancedGLBForest({
   instances,
+  modelPath = TREE_MODEL_PATH,
+  targetHeight = TARGET_TREE_HEIGHT,
+  palette = "pine",
   castShadow = !IS_MOBILE_GPU,
   receiveShadow = true,
   baseScale = 1,
 }: {
   instances: TreeInstanceItem[];
+  modelPath?: string;
+  targetHeight?: number;
+  palette?: "pine" | "sakura";
   castShadow?: boolean;
   receiveShadow?: boolean;
   baseScale?: number;
@@ -233,6 +257,9 @@ export default function InstancedGLBForest({
       <Suspense fallback={null}>
         <InstancedPineInner
           instances={instances}
+          modelPath={modelPath}
+          targetHeight={targetHeight}
+          palette={palette}
           castShadow={castShadow}
           receiveShadow={receiveShadow}
           baseScale={baseScale}
@@ -243,3 +270,4 @@ export default function InstancedGLBForest({
 }
 
 useGLTF.preload(TREE_MODEL_PATH, true);
+useGLTF.preload(SAKURA_MODEL_PATH, true);

@@ -68,6 +68,9 @@ function applyRoomBoatState(boatState: RoomBoatState): void {
       typeof boatState.boatReadyAtDock === "boolean"
         ? boatState.boatReadyAtDock
         : boat.boatReadyAtDock,
+    tripPrep: boatState.tripPrep
+      ? { ...boat.tripPrep, ...boatState.tripPrep }
+      : boat.tripPrep,
     inventory: Array.isArray(boatState.inventory)
       ? boatState.inventory
       : boat.inventory,

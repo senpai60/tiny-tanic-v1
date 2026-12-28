@@ -26,6 +26,30 @@ const GROUND_PATHS = [
   "/textures/ground_rough.jpg",
 ] as const;
 
+const SAND_PATHS = [
+  "/textures/sand_diff.jpg",
+  "/textures/sand_nor.jpg",
+  "/textures/sand_rough.jpg",
+] as const;
+
+const ASPHALT_PATHS = [
+  "/textures/asphalt_diff.jpg",
+  "/textures/asphalt_nor.jpg",
+  "/textures/asphalt_rough.jpg",
+] as const;
+
+const GRAVEL_PATHS = [
+  "/textures/gravel_diff.jpg",
+  "/textures/gravel_nor.jpg",
+  "/textures/gravel_rough.jpg",
+] as const;
+
+const PAVING_PATHS = [
+  "/textures/paving_diff.jpg",
+  "/textures/paving_nor.jpg",
+  "/textures/paving_rough.jpg",
+] as const;
+
 function cloneMap(
   src: THREE.Texture,
   isColor: boolean,
@@ -75,6 +99,22 @@ export function useGroundPBR(rx = 24, ry = 32): PBRMapSet {
   return useTiledPBR(GROUND_PATHS, rx, ry);
 }
 
+export function useSandPBR(rx = 32, ry = 32): PBRMapSet {
+  return useTiledPBR(SAND_PATHS, rx, ry);
+}
+
+export function useAsphaltPBR(rx = 1, ry = 1): PBRMapSet {
+  return useTiledPBR(ASPHALT_PATHS, rx, ry);
+}
+
+export function useGravelPBR(rx = 1, ry = 1): PBRMapSet {
+  return useTiledPBR(GRAVEL_PATHS, rx, ry);
+}
+
+export function usePavingPBR(rx = 3, ry = 3): PBRMapSet {
+  return useTiledPBR(PAVING_PATHS, rx, ry);
+}
+
 export function usePBRTextures() {
   const wood = useWoodPBR(1, 1);
   const rock = useRockPBR(2, 2);
@@ -96,3 +136,7 @@ export function brightenWoodTint(hex: string): string {
 export const WOOD_NORMAL_SCALE = new THREE.Vector2(0.7, 0.7);
 export const ROCK_NORMAL_SCALE = new THREE.Vector2(1.0, 1.0);
 export const GROUND_NORMAL_SCALE = new THREE.Vector2(0.85, 0.85);
+export const SAND_NORMAL_SCALE = new THREE.Vector2(0.65, 0.65);
+export const ASPHALT_NORMAL_SCALE = new THREE.Vector2(0.75, 0.75);
+export const GRAVEL_NORMAL_SCALE = new THREE.Vector2(0.9, 0.9);
+export const PAVING_NORMAL_SCALE = new THREE.Vector2(0.8, 0.8);

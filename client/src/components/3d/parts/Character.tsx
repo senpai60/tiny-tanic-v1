@@ -99,6 +99,7 @@ export interface StylizedCharacterMeshProps {
   rightLegRef: RefObject<THREE.Group | null>;
   leftArmRef: RefObject<THREE.Group | null>;
   rightArmRef: RefObject<THREE.Group | null>;
+  holdingCoffee?: boolean;
 }
 
 /**
@@ -112,6 +113,7 @@ export function StylizedCharacterMesh({
   rightLegRef,
   leftArmRef,
   rightArmRef,
+  holdingCoffee = false,
 }: StylizedCharacterMeshProps) {
   return (
     <group ref={bodyRef}>
@@ -145,6 +147,18 @@ export function StylizedCharacterMesh({
         <meshStandardMaterial color={color} roughness={0.85} />
       </mesh>
 
+      {/* Cute anime explorer backpack prop */}
+      <group position={[0, 0.76, 0.2]}>
+        <mesh>
+          <boxGeometry args={[0.26, 0.3, 0.14]} />
+          <meshStandardMaterial color="#f5d0a9" roughness={0.85} />
+        </mesh>
+        <mesh position={[0, 0.08, 0.075]}>
+          <boxGeometry args={[0.22, 0.08, 0.03]} />
+          <meshStandardMaterial color="#e76f51" roughness={0.8} />
+        </mesh>
+      </group>
+
       {/* Warm scarf collar accent */}
       <mesh position={[0, 0.99, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[0.145, 0.042, 8, 16]} />
@@ -173,6 +187,23 @@ export function StylizedCharacterMesh({
           <sphereGeometry args={[0.058, 10, 10]} />
           <meshStandardMaterial color="#f5cba7" roughness={0.8} />
         </mesh>
+        {holdingCoffee && (
+          <group position={[0, -0.31, -0.09]}>
+            {/* Cozy takeaway coffee cup with cardboard sleeve & white lid */}
+            <mesh>
+              <cylinderGeometry args={[0.052, 0.04, 0.14, 10]} />
+              <meshStandardMaterial color="#fef3c7" roughness={0.7} />
+            </mesh>
+            <mesh position={[0, -0.01, 0]}>
+              <cylinderGeometry args={[0.051, 0.045, 0.06, 10]} />
+              <meshStandardMaterial color="#92400e" roughness={0.9} />
+            </mesh>
+            <mesh position={[0, 0.075, 0]}>
+              <cylinderGeometry args={[0.056, 0.056, 0.025, 10]} />
+              <meshStandardMaterial color="#ffffff" roughness={0.4} />
+            </mesh>
+          </group>
+        )}
       </group>
 
       {/* Sphere head */}
