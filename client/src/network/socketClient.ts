@@ -9,7 +9,8 @@ import {
   resetHubCarTo,
   resetHubPlayerTo,
 } from "../store/hubState";
-import { LANDMARKS } from "../config/forestConfig";
+import { useForestMapStore } from "../store/useForestMapStore";
+import { getTerrainHeight } from "../world/terrainUtils";
 import {
   chatBubblesRef,
   clearMultiplayerRefs,
@@ -221,12 +222,15 @@ function ensureSocket(): Socket {
       const mp = useMultiplayerStore.getState();
       if (mp.carState.driverId && mp.carState.driverId === mp.selfId) return;
       remoteCarRef.x = payload.x;
+      remoteCarRef.y = payload.y ?? remoteCarRef.y;
       remoteCarRef.z = payload.z;
       remoteCarRef.rotY = payload.rotY;
+      remoteCarRef.pitch = payload.pitch ?? 0;
+      remoteCarRef.roll = payload.roll ?? 0;
       remoteCarRef.speed = payload.speed;
       remoteCarRef.steerAngle = payload.steerAngle;
       if (!mp.carState.driverId) {
-        resetHubCarTo(payload.x, payload.z, payload.rotY);
+        resetHubCarTo(payload.x, payload.z, payload.rotY, payload.y ?? remoteCarRef.y);
       }
     });
 
@@ -367,25 +371,20 @@ export async function joinRoom(
             );
           }
 
-          // Initialize HUB_FOREST player spawn with a non-overlapping offset
+          // Initialize HUB_FOREST player spawn matching data-driven mapData
           const playerIndex = Math.max(
             0,
             Object.keys(res.room.players).indexOf(res.selfId)
           );
+          const lm = useForestMapStore.getState().mapData.landmarks;
           if (res.room.boatState.boatReadyAtDock) {
-            resetHubPlayerTo(
-              LANDMARKS.boatYard.returnPlayerPos.x,
-              LANDMARKS.boatYard.returnPlayerPos.z + playerIndex * 1.6,
-              LANDMARKS.boatYard.returnCamYaw,
-              LANDMARKS.boatYard.returnCamYaw
-            );
+            const by = lm.boatYard;
+            const h = getTerrainHeight(by.x, by.z, useForestMapStore.getState().mapData);
+            resetHubPlayerTo(by.x - 4, by.z + 3 + playerIndex * 1.6, by.rotY, by.rotY, h);
           } else {
-            resetHubPlayerTo(
-              LANDMARKS.dropZone.playerSpawn.x + playerIndex * 1.8,
-              LANDMARKS.dropZone.playerSpawn.z,
-              0,
-              0
-            );
+            const sp = lm.spawn;
+            const h = getTerrainHeight(sp.x, sp.z, useForestMapStore.getState().mapData);
+            resetHubPlayerTo(sp.x - 2.6 + playerIndex * 1.8, sp.z + 2.2, sp.rotY, sp.rotY, h);
           }
 
           // Initialize boat transform from room snapshot

@@ -11,15 +11,19 @@ import PhaseFade from "./components/ui/PhaseFade";
 import PhaseSwitcher from "./components/ui/PhaseSwitcher";
 import PhotoModeHUD from "./components/ui/PhotoModeHUD";
 import RoomBadge from "./components/ui/RoomBadge";
+import WorldEditor from "./editor/WorldEditor";
 import { useBoatStore } from "./store/useBoatStore";
+import { CAN_OPEN_EDITOR, useForestMapStore } from "./store/useForestMapStore";
 
 export default function App() {
   const photoMode = useBoatStore((state) => state.photoMode);
+  const editorActive = useForestMapStore((state) => state.editorActive);
+  const hideNormalHud = photoMode || editorActive;
 
   return (
     <main style={{ width: "100vw", height: "100vh", position: "relative" }}>
       <Scene />
-      {!photoMode && (
+      {!hideNormalHud && (
         <>
           <RoomBadge />
           <PhaseSwitcher />
@@ -33,6 +37,7 @@ export default function App() {
           <LobbyOverlay />
         </>
       )}
+      {(CAN_OPEN_EDITOR || editorActive) && <WorldEditor />}
       <PhotoModeHUD />
       <PhaseFade />
     </main>

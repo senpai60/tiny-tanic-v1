@@ -1,36 +1,43 @@
 import { useEffect, useMemo, useRef } from "react";
-import { LANDMARKS, ROAD_SAMPLES } from "../../config/forestConfig";
 import { carPhysics, hubPlayerState } from "../../store/hubState";
 import { useBoatStore } from "../../store/useBoatStore";
+import { useForestMapStore } from "../../store/useForestMapStore";
 import { useMultiplayerStore } from "../../store/useMultiplayerStore";
+import { sampleRoadSpline } from "../../world/terrainUtils";
 
 const MAP_SIZE = 132;
-const WORLD_SPAN = 920; // Maps x/z (-460..+460) neatly inside radar
-
-function toSvg(x: number, z: number): [number, number] {
-  const px = ((x + WORLD_SPAN / 2) / WORLD_SPAN) * MAP_SIZE;
-  const py = ((z + WORLD_SPAN / 2) / WORLD_SPAN) * MAP_SIZE;
-  return [px, py];
-}
 
 /**
- * Compact Forza Horizon–style circular island radar mini-map for HUB_FOREST.
- * Updates live player/car arrow directly via DOM SVG transform (zero React re-renders!).
+ * Dynamic circular radar mini-map driven directly by forestMapData.json
+ * (and live edits in ?editor=1). Updates player arrow via rAF DOM transform.
  */
 export default function ForzaMiniMap() {
   const hasEntered = useMultiplayerStore((state) => state.hasEntered);
   const gamePhase = useBoatStore((state) => state.gamePhase);
   const boatReadyAtDock = useBoatStore((state) => state.boatReadyAtDock);
+  const mapData = useForestMapStore((state) => state.mapData);
   const arrowRef = useRef<SVGGElement>(null);
 
-  const roadPath = useMemo(() => {
-    const pts: string[] = [];
-    for (let i = 0; i < ROAD_SAMPLES.length; i += 4) {
-      const [px, py] = toSvg(ROAD_SAMPLES[i].x, ROAD_SAMPLES[i].z);
-      pts.push(`${i === 0 ? "M" : "L"}${px.toFixed(1)},${py.toFixed(1)}`);
-    }
-    return pts.join(" ");
-  }, []);
+  const worldSpan = mapData.terrain.size;
+  const toSvg = (x: number, z: number): [number, number] => [
+    ((x + worldSpan / 2) / worldSpan) * MAP_SIZE,
+    ((z + worldSpan / 2) / worldSpan) * MAP_SIZE,
+  ];
+
+  const roadPaths = useMemo(
+    () =>
+      mapData.roads.map((road) => {
+        const pts = sampleRoadSpline(road, 8);
+        return pts
+          .map((p, i) => {
+            const px = ((p.x + worldSpan / 2) / worldSpan) * MAP_SIZE;
+            const py = ((p.z + worldSpan / 2) / worldSpan) * MAP_SIZE;
+            return `${i === 0 ? "M" : "L"}${px.toFixed(1)},${py.toFixed(1)}`;
+          })
+          .join(" ");
+      }),
+    [mapData.roads, worldSpan]
+  );
 
   useEffect(() => {
     if (!hasEntered || gamePhase !== "HUB_FOREST") return;
@@ -42,7 +49,8 @@ export default function ForzaMiniMap() {
         const x = inCar ? carPhysics.x : hubPlayerState.x;
         const z = inCar ? carPhysics.z : hubPlayerState.z;
         const rotY = inCar ? carPhysics.rotY : hubPlayerState.rotY;
-        const [px, py] = toSvg(x, z);
+        const px = ((x + worldSpan / 2) / worldSpan) * MAP_SIZE;
+        const py = ((z + worldSpan / 2) / worldSpan) * MAP_SIZE;
         const deg = (-rotY * 180) / Math.PI;
         el.setAttribute("transform", `translate(${px.toFixed(1)}, ${py.toFixed(1)}) rotate(${deg.toFixed(1)})`);
       }
@@ -50,18 +58,14 @@ export default function ForzaMiniMap() {
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [hasEntered, gamePhase]);
+  }, [hasEntered, gamePhase, worldSpan]);
 
   if (!hasEntered || gamePhase !== "HUB_FOREST") return null;
 
-  const [lakeX, lakeY] = toSvg(LANDMARKS.geeseLake.x, LANDMARKS.geeseLake.z);
-  const [sinkX, sinkY] = toSvg(LANDMARKS.sinkhole.x, LANDMARKS.sinkhole.z);
-  const [yardX, yardY] = toSvg(LANDMARKS.boatYard.padX, LANDMARKS.boatYard.padZ);
-  const [dockX, dockY] = toSvg(
-    LANDMARKS.riverDock.parkingPos.x,
-    LANDMARKS.riverDock.parkingPos.z
-  );
-  const [snowX, snowY] = toSvg(355, -210);
+  const { spawn, boatYard, riverDock, overlooks } = mapData.landmarks;
+  const [spX, spY] = toSvg(spawn.x, spawn.z);
+  const [yardX, yardY] = toSvg(boatYard.x, boatYard.z);
+  const [dockX, dockY] = toSvg(riverDock.x, riverDock.z);
 
   return (
     <div
@@ -76,36 +80,33 @@ export default function ForzaMiniMap() {
         borderRadius: 999,
         overflow: "hidden",
         border: `2px solid ${boatReadyAtDock ? "rgba(74, 222, 128, 0.72)" : "rgba(251, 191, 36, 0.65)"}`,
-        background: "rgba(9, 25, 36, 0.78)",
+        background: "rgba(9, 25, 36, 0.8)",
         backdropFilter: "blur(10px)",
         boxShadow: "0 10px 28px rgba(0, 0, 0, 0.42)",
       }}
     >
       <svg width={MAP_SIZE} height={MAP_SIZE} viewBox={`0 0 ${MAP_SIZE} ${MAP_SIZE}`}>
-        {/* Peninsula island shape */}
-        <circle cx={MAP_SIZE / 2} cy={MAP_SIZE / 2 + 2} r={54} fill="#2d4c36" opacity={0.92} />
-        {/* Eastern snowy mountain range */}
-        <ellipse cx={snowX} cy={snowY} rx={17} ry={25} fill="#d6e2ef" opacity={0.75} />
-        {/* Geese Lake */}
-        <circle cx={lakeX} cy={lakeY} r={5.5} fill="#38bdf8" opacity={0.8} />
-        {/* Central Sinkhole */}
-        <circle cx={sinkX} cy={sinkY} r={6.8} fill="#0b1218" stroke="#64748b" strokeWidth={1.2} />
-        {/* Full winding forest road */}
-        <path
-          d={roadPath}
-          fill="none"
-          stroke={boatReadyAtDock ? "#4ade80" : "#fbbf24"}
-          strokeWidth={2.6}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          opacity={0.9}
-        />
-        {/* Boat Yard waypoint */}
+        <rect width={MAP_SIZE} height={MAP_SIZE} fill="#26402f" />
+        {roadPaths.map((d, i) => (
+          <path
+            key={i}
+            d={d}
+            fill="none"
+            stroke={boatReadyAtDock ? "#4ade80" : "#e2e8f0"}
+            strokeWidth={2.8}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity={0.92}
+          />
+        ))}
+        {overlooks.map((ov, i) => {
+          const [ox, oy] = toSvg(ov.x, ov.z);
+          return <circle key={i} cx={ox} cy={oy} r={2.8} fill="#38bdf8" />;
+        })}
+        <circle cx={spX} cy={spY} r={3.2} fill="#38bdf8" stroke="#0f172a" strokeWidth={1} />
         <circle cx={yardX} cy={yardY} r={4.2} fill="#fbbf24" stroke="#0f172a" strokeWidth={1.2} />
-        {/* River Launch Dock waypoint */}
         <circle cx={dockX} cy={dockY} r={4.2} fill="#4ade80" stroke="#0f172a" strokeWidth={1.2} />
-        {/* Live rotated player/car arrow */}
-        <g ref={arrowRef} transform={`translate(${MAP_SIZE / 2}, ${MAP_SIZE / 2})`}>
+        <g ref={arrowRef} transform={`translate(${spX}, ${spY})`}>
           <polygon points="0,-6 4.5,4.5 0,2 -4.5,4.5" fill="#ffffff" stroke="#0f172a" strokeWidth={0.9} />
         </g>
       </svg>

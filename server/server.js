@@ -123,7 +123,7 @@ function getOrCreateRoom(roomId) {
       boatState: cloneDefaultBoatState(),
       boatTransform: { x: 0, z: 0, rotY: 0, speed: 0 },
       carState: { driverId: null, passengerId: null },
-      carTransform: { x: -255, z: 304, rotY: 0.45, speed: 0, steerAngle: 0 },
+      carTransform: { x: -115, y: 3, z: 204, rotY: -0.1, pitch: 0, roll: 0, speed: 0, steerAngle: 0 },
     };
   }
   return rooms[roomId];
@@ -439,9 +439,12 @@ io.on("connection", (socket) => {
         room.boatState.boatReadyAtDock
       ) {
         room.carTransform = {
-          x: 173.0,
-          z: 24.8,
-          rotY: 0,
+          x: 108,
+          y: 22,
+          z: -5,
+          rotY: -0.7,
+          pitch: 0,
+          roll: 0,
           speed: 0,
           steerAngle: 0,
         };
@@ -450,10 +453,10 @@ io.on("connection", (socket) => {
         playerIds.forEach((id, idx) => {
           const zOffset = idx * 1.8;
           spawns[id] = {
-            x: 177.8,
-            z: 28.4 + zOffset,
-            rotY: 0.25,
-            camYaw: 0.25,
+            x: 104,
+            z: -2 + zOffset,
+            rotY: -0.7,
+            camYaw: -0.7,
           };
           room.players[id].localX = spawns[id].x;
           room.players[id].localY = 0;
@@ -580,15 +583,21 @@ io.on("connection", (socket) => {
     if (socket.id !== room.carState.driverId) return;
 
     if (Number.isFinite(payload.x)) room.carTransform.x = payload.x;
+    if (Number.isFinite(payload.y)) room.carTransform.y = payload.y;
     if (Number.isFinite(payload.z)) room.carTransform.z = payload.z;
     if (Number.isFinite(payload.rotY)) room.carTransform.rotY = payload.rotY;
+    if (Number.isFinite(payload.pitch)) room.carTransform.pitch = payload.pitch;
+    if (Number.isFinite(payload.roll)) room.carTransform.roll = payload.roll;
     if (Number.isFinite(payload.speed)) room.carTransform.speed = payload.speed;
     if (Number.isFinite(payload.steerAngle)) room.carTransform.steerAngle = payload.steerAngle;
 
     socket.to(roomId).emit("car:transformed", {
       x: room.carTransform.x,
+      y: room.carTransform.y,
       z: room.carTransform.z,
       rotY: room.carTransform.rotY,
+      pitch: room.carTransform.pitch,
+      roll: room.carTransform.roll,
       speed: room.carTransform.speed,
       steerAngle: room.carTransform.steerAngle,
     });

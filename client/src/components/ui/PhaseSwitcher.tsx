@@ -3,6 +3,7 @@ import { emitStatePatch, requestCarExit } from "../../network/socketClient";
 import { resetBoatInput } from "../../store/boatInput";
 import { useBoatStore } from "../../store/useBoatStore";
 import type { GamePhase } from "../../store/useBoatStore";
+import { useForestMapStore } from "../../store/useForestMapStore";
 import { useMultiplayerStore } from "../../store/useMultiplayerStore";
 
 const PHASES: Array<{ id: GamePhase; label: string }> = [
@@ -89,6 +90,29 @@ export default function PhaseSwitcher() {
           </button>
         );
       })}
+      <button
+        type="button"
+        onClick={() => {
+          resetBoatInput();
+          if (gamePhase !== "HUB_FOREST") {
+            setPlayerMode("ROAMING");
+            setField("gamePhase", "HUB_FOREST");
+          }
+          useForestMapStore.getState().setEditorActive(true);
+        }}
+        style={{
+          padding: "5px 11px",
+          borderRadius: 999,
+          border: "1px solid rgba(56, 189, 248, 0.55)",
+          background: "rgba(14, 165, 233, 0.25)",
+          color: "#bae6fd",
+          fontSize: 11,
+          fontWeight: 700,
+          cursor: "pointer",
+        }}
+      >
+        Edit Map
+      </button>
     </div>
   );
 }

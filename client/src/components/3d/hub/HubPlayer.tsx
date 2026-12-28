@@ -2,12 +2,8 @@ import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import * as THREE from "three";
-import {
-  BOAT_YARD_CABIN_BOX,
-  clampToHubRoad,
-  FOREST_BOUNDS,
-  LANDMARKS,
-} from "../../../config/forestConfig";
+import { useForestMapStore } from "../../../store/useForestMapStore";
+import { getTerrainHeight } from "../../../world/terrainUtils";
 import { emitPlayerMove } from "../../../network/socketClient";
 import {
   boatInput,
@@ -41,7 +37,7 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
   const leftArmRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
-  const curRef = useRef({ x: player.localX, z: player.localZ, yaw: player.rotY, phase: 0 });
+  const curRef = useRef({ x: player.localX, y: player.localY ?? 0, z: player.localZ, yaw: player.rotY, phase: 0 });
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -55,6 +51,8 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
     if (seated) return;
 
     let moving = false;
+    let groundY: number;
+    const mapData = useForestMapStore.getState().mapData;
     if (target) {
       const a = 1 - Math.exp(-12 * dt);
       const nx = THREE.MathUtils.lerp(curRef.current.x, target.localX, a);
@@ -63,10 +61,19 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
       curRef.current.x = nx;
       curRef.current.z = nz;
       curRef.current.yaw = dampAngle(curRef.current.yaw, target.rotY, 12, dt);
+      const targetY =
+        typeof target.localY === "number" && target.localY !== 0
+          ? target.localY
+          : getTerrainHeight(nx, nz, mapData);
+      groundY = THREE.MathUtils.lerp(curRef.current.y, targetY, a);
+      curRef.current.y = groundY;
+    } else {
+      groundY = getTerrainHeight(curRef.current.x, curRef.current.z, mapData);
+      curRef.current.y = groundY;
     }
 
     if (rootRef.current) {
-      rootRef.current.position.set(curRef.current.x, 0, curRef.current.z);
+      rootRef.current.position.set(curRef.current.x, groundY, curRef.current.z);
       rootRef.current.rotation.y = curRef.current.yaw;
     }
 
@@ -222,6 +229,7 @@ export default function HubPlayer() {
 
       const store = useBoatStore.getState();
       if (store.gamePhase !== "HUB_FOREST") return;
+      if (useForestMapStore.getState().editorActive) return;
 
       if (!e.repeat && (e.code === "KeyF" || e.key === "f" || e.key === "F")) {
         e.preventDefault();
@@ -278,6 +286,13 @@ export default function HubPlayer() {
     const dt = Math.min(delta, 0.05);
     const store = useBoatStore.getState();
     const mp = useMultiplayerStore.getState();
+    const editorActive = useForestMapStore.getState().editorActive;
+    const mapData = useForestMapStore.getState().mapData;
+    if (editorActive) {
+      if (rootRef.current) rootRef.current.visible = false;
+      if (store.hubPrompt !== null) store.setField("hubPrompt", null);
+      return;
+    }
     const inCar = store.hubMode !== "ROAMING";
     if (wasInCarRef.current && !inCar) {
       // Align on-foot camera yaw with the car heading the instant you step out
@@ -287,6 +302,14 @@ export default function HubPlayer() {
     wasInCarRef.current = inCar;
 
     if (rootRef.current) rootRef.current.visible = !inCar;
+
+    const { boatYard, riverDock } = mapData.landmarks;
+    const sinD = Math.sin(riverDock.rotY);
+    const cosD = Math.cos(riverDock.rotY);
+    const boardX = riverDock.x - sinD * 12;
+    const boardZ = riverDock.z - cosD * 12;
+    const deskX = boatYard.x + 3.5;
+    const deskZ = boatYard.z;
 
     if (!inCar) {
       // Optional smooth Q / E camera orbit keys
@@ -327,37 +350,19 @@ export default function HubPlayer() {
         hubPlayerState.isMoving = false;
       }
 
-      // Allow walking onto the wooden River Launch Pier beyond the shoreline
-      const onPierX =
-        Math.abs(hubPlayerState.x - LANDMARKS.riverDock.pierX) <
-        LANDMARKS.riverDock.pierWidth / 2 - 0.25;
-      const onPier = onPierX && hubPlayerState.z < FOREST_BOUNDS.minZ + 1.2;
-
-      if (!onPier) {
-        const clamped = clampToHubRoad(hubPlayerState.x, hubPlayerState.z, 0.3);
-        hubPlayerState.x = clamped.x;
-        hubPlayerState.z = clamped.z;
-      }
-
-      const minZ = onPierX
-        ? LANDMARKS.riverDock.pierZEnd + 0.6
-        : FOREST_BOUNDS.minZ;
-
-      hubPlayerState.x = Math.max(
-        FOREST_BOUNDS.minX,
-        Math.min(FOREST_BOUNDS.maxX, hubPlayerState.x)
-      );
-      hubPlayerState.z = Math.max(
-        minZ,
-        Math.min(FOREST_BOUNDS.maxZ, hubPlayerState.z)
-      );
+      // Clamp player cleanly within the 3D terrain world bounds
+      const half = mapData.terrain.size / 2 - 4;
+      hubPlayerState.x = Math.max(-half, Math.min(half, hubPlayerState.x));
+      hubPlayerState.z = Math.max(-half, Math.min(half, hubPlayerState.z));
 
       // Keep outside Boat Yard cabin solid walls (push out along nearest edge)
-      const pad = 0.4;
-      const minBX = BOAT_YARD_CABIN_BOX.minX - pad;
-      const maxBX = BOAT_YARD_CABIN_BOX.maxX + pad;
-      const minBZ = BOAT_YARD_CABIN_BOX.minZ - pad;
-      const maxBZ = BOAT_YARD_CABIN_BOX.maxZ + pad;
+      const cabinCX = boatYard.x + 8.5;
+      const cabinCZ = boatYard.z;
+      const pad = 0.45;
+      const minBX = cabinCX - 2.8 - pad;
+      const maxBX = cabinCX + 2.8 + pad;
+      const minBZ = cabinCZ - 2.7 - pad;
+      const maxBZ = cabinCZ + 2.7 + pad;
       if (
         hubPlayerState.x > minBX &&
         hubPlayerState.x < maxBX &&
@@ -375,10 +380,19 @@ export default function HubPlayer() {
         else hubPlayerState.z = maxBZ;
       }
 
-      const groundY =
-        onPierX && hubPlayerState.z < FOREST_BOUNDS.minZ + 0.2
-          ? LANDMARKS.riverDock.pierY + 0.12
-          : 0;
+      // Check if walking onto the wooden River Launch Pier (respects dock rotation)
+      const dxPier = hubPlayerState.x - riverDock.x;
+      const dzPier = hubPlayerState.z - riverDock.z;
+      const localPierX = dxPier * cosD - dzPier * sinD;
+      const localPierZ = dxPier * sinD + dzPier * cosD;
+      const onPier =
+        Math.abs(localPierX) < 2.7 && localPierZ <= 0.4 && localPierZ >= -18.0;
+
+      const dockBaseY = Math.max(0.2, getTerrainHeight(riverDock.x, riverDock.z, mapData));
+      const groundY = onPier
+        ? dockBaseY + 0.27
+        : getTerrainHeight(hubPlayerState.x, hubPlayerState.z, mapData);
+      hubPlayerState.y = groundY;
 
       if (rootRef.current) {
         rootRef.current.position.set(hubPlayerState.x, groundY, hubPlayerState.z);
@@ -414,17 +428,17 @@ export default function HubPlayer() {
         hubPlayerState.z - carPhysics.z
       );
       const distDesk = Math.hypot(
-        hubPlayerState.x - LANDMARKS.boatYard.deskPos.x,
-        hubPlayerState.z - LANDMARKS.boatYard.deskPos.z
+        hubPlayerState.x - deskX,
+        hubPlayerState.z - deskZ
       );
       const distDock = Math.hypot(
-        hubPlayerState.x - LANDMARKS.riverDock.boardPos.x,
-        hubPlayerState.z - LANDMARKS.riverDock.boardPos.z
+        hubPlayerState.x - boardX,
+        hubPlayerState.z - boardZ
       );
 
-      if (store.boatReadyAtDock && distDock <= LANDMARKS.riverDock.boardRadius) {
+      if (store.boatReadyAtDock && distDock <= 4.0) {
         nextPrompt = "BOARD_BOAT";
-      } else if (distDesk <= LANDMARKS.boatYard.deskRadius) {
+      } else if (distDesk <= 3.6) {
         nextPrompt = "OPEN_BUILDER";
       } else if (distCar <= CAR_INTERACT_RADIUS) {
         const driverTaken =
@@ -444,7 +458,7 @@ export default function HubPlayer() {
         lastEmitRef.current = now;
         emitPlayerMove({
           localX: hubPlayerState.x,
-          localY: 0,
+          localY: hubPlayerState.y,
           localZ: hubPlayerState.z,
           floorLevel: 0,
           rotY: hubPlayerState.rotY,
@@ -456,7 +470,7 @@ export default function HubPlayer() {
 
   return (
     <group>
-      <group ref={rootRef} position={[hubPlayerState.x, 0, hubPlayerState.z]}>
+      <group ref={rootRef} position={[hubPlayerState.x, hubPlayerState.y, hubPlayerState.z]}>
         <StylizedCharacterMesh
           color={selfColor}
           bodyRef={bodyRef}

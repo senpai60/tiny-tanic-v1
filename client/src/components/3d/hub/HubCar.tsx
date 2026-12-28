@@ -3,18 +3,15 @@ import type { ReactNode, RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
-import {
-  BOAT_YARD_CABIN_BOX,
-  clampToHubRoad,
-  FOREST_BOUNDS,
-} from "../../../config/forestConfig";
 import { emitCarTransform } from "../../../network/socketClient";
 import { getSteerInput, getThrottleInput } from "../../../store/boatInput";
 import { carPhysics, remoteCarRef } from "../../../store/hubState";
 import { useBoatStore } from "../../../store/useBoatStore";
+import { useForestMapStore } from "../../../store/useForestMapStore";
 import { useMultiplayerStore } from "../../../store/useMultiplayerStore";
 import { damp, dampAngle } from "../../../utils/math";
 import { extractNormalizedCarParts } from "../../../utils/splitCarWheels";
+import { getTerrainHeight } from "../../../world/terrainUtils";
 import { StylizedCharacterMesh } from "../parts/Character";
 
 // ---------- Easy 1-Line Orientation & Closed-Roof Avatar Tweaks ----------
@@ -274,6 +271,8 @@ export default function HubCar() {
     const dt = Math.min(delta, 0.05);
     const store = useBoatStore.getState();
     const mp = useMultiplayerStore.getState();
+    const mapData = useForestMapStore.getState().mapData;
+    const halfBound = mapData.terrain.size / 2 - 8;
 
     const isLocalDriver = store.hubMode === "CAR_DRIVER";
     const remoteDriverActive =
@@ -287,12 +286,21 @@ export default function HubCar() {
       const steer = getSteerInput();
       throttle = getThrottleInput();
 
+      // Sample incline slope drag (slightly slower uphill, smooth coasting downhill!)
+      const sinR = Math.sin(carPhysics.rotY);
+      const cosR = Math.cos(carPhysics.rotY);
+      const hFront = getTerrainHeight(carPhysics.x - sinR * 1.4, carPhysics.z - cosR * 1.4, mapData);
+      const hBack = getTerrainHeight(carPhysics.x + sinR * 1.4, carPhysics.z + cosR * 1.4, mapData);
+      const slope = (hFront - hBack) / 2.8;
+
       if (throttle !== 0) {
         carPhysics.speed += throttle * CAR_ACCEL * dt;
       } else {
         carPhysics.speed = damp(carPhysics.speed, 0, CAR_DRAG, dt);
         if (Math.abs(carPhysics.speed) < 0.05) carPhysics.speed = 0;
       }
+      // Natural gravity influence along hill incline
+      carPhysics.speed -= slope * 4.2 * dt;
       carPhysics.speed = Math.max(
         MAX_REVERSE_SPEED,
         Math.min(MAX_CAR_SPEED, carPhysics.speed)
@@ -303,46 +311,33 @@ export default function HubCar() {
       carPhysics.rotY += -steer * CAR_TURN_RATE * speedFactor * dirSign * dt;
       carPhysics.steerAngle = damp(carPhysics.steerAngle, -steer * 0.45, 10, dt);
 
-      const nextX = carPhysics.x - Math.sin(carPhysics.rotY) * carPhysics.speed * dt;
-      const nextZ = carPhysics.z - Math.cos(carPhysics.rotY) * carPhysics.speed * dt;
+      carPhysics.x = Math.max(-halfBound, Math.min(halfBound, carPhysics.x - Math.sin(carPhysics.rotY) * carPhysics.speed * dt));
+      carPhysics.z = Math.max(-halfBound, Math.min(halfBound, carPhysics.z - Math.cos(carPhysics.rotY) * carPhysics.speed * dt));
 
-      const clamped = clampToHubRoad(nextX, nextZ, 1.0);
-      carPhysics.x = Math.max(
-        FOREST_BOUNDS.minX + 2,
-        Math.min(FOREST_BOUNDS.maxX - 2, clamped.x)
-      );
-      carPhysics.z = Math.max(
-        FOREST_BOUNDS.minZ + 2,
-        Math.min(FOREST_BOUNDS.maxZ - 2, clamped.z)
-      );
-      if (clamped.clamped) carPhysics.speed *= 0.86;
+      // 4-wheel corner terrain height sampling for realistic climbing pitch & roll!
+      const s = Math.sin(carPhysics.rotY);
+      const c = Math.cos(carPhysics.rotY);
+      const hw = 0.85;
+      const hl = 1.45;
+      const hFL = getTerrainHeight(carPhysics.x - s * hl - c * hw, carPhysics.z - c * hl + s * hw, mapData);
+      const hFR = getTerrainHeight(carPhysics.x - s * hl + c * hw, carPhysics.z - c * hl - s * hw, mapData);
+      const hRL = getTerrainHeight(carPhysics.x + s * hl - c * hw, carPhysics.z + c * hl + s * hw, mapData);
+      const hRR = getTerrainHeight(carPhysics.x + s * hl + c * hw, carPhysics.z + c * hl - s * hw, mapData);
 
-      const pad = 1.6;
-      const minCX = BOAT_YARD_CABIN_BOX.minX - pad;
-      const maxCX = BOAT_YARD_CABIN_BOX.maxX + pad;
-      const minCZ = BOAT_YARD_CABIN_BOX.minZ - pad;
-      const maxCZ = BOAT_YARD_CABIN_BOX.maxZ + pad;
-      if (
-        carPhysics.x > minCX &&
-        carPhysics.x < maxCX &&
-        carPhysics.z > minCZ &&
-        carPhysics.z < maxCZ
-      ) {
-        const dL = Math.abs(carPhysics.x - minCX);
-        const dR = Math.abs(maxCX - carPhysics.x);
-        const dN = Math.abs(carPhysics.z - minCZ);
-        const dS = Math.abs(maxCZ - carPhysics.z);
-        const m = Math.min(dL, dR, dN, dS);
-        if (m === dL) carPhysics.x = minCX;
-        else if (m === dR) carPhysics.x = maxCX;
-        else if (m === dN) carPhysics.z = minCZ;
-        else carPhysics.z = maxCZ;
-        carPhysics.speed *= 0.25;
-      }
+      const targetY = (hFL + hFR + hRL + hRR) / 4;
+      const targetSlopePitch = Math.atan2((hFL + hFR - hRL - hRR) / 2, hl * 2);
+      const targetSlopeRoll = Math.atan2((hFL + hRL - hFR - hRR) / 2, hw * 2);
+
+      carPhysics.y = damp(carPhysics.y, targetY, 14, dt);
+      carPhysics.pitch = damp(carPhysics.pitch, targetSlopePitch, 10, dt);
+      carPhysics.roll = damp(carPhysics.roll, targetSlopeRoll, 10, dt);
 
       remoteCarRef.x = carPhysics.x;
+      remoteCarRef.y = carPhysics.y;
       remoteCarRef.z = carPhysics.z;
       remoteCarRef.rotY = carPhysics.rotY;
+      remoteCarRef.pitch = carPhysics.pitch;
+      remoteCarRef.roll = carPhysics.roll;
       remoteCarRef.speed = carPhysics.speed;
       remoteCarRef.steerAngle = carPhysics.steerAngle;
 
@@ -352,8 +347,11 @@ export default function HubCar() {
           lastEmitRef.current = now;
           emitCarTransform({
             x: carPhysics.x,
+            y: carPhysics.y,
             z: carPhysics.z,
             rotY: carPhysics.rotY,
+            pitch: carPhysics.pitch,
+            roll: carPhysics.roll,
             speed: carPhysics.speed,
             steerAngle: carPhysics.steerAngle,
           });
@@ -362,13 +360,17 @@ export default function HubCar() {
     } else if (remoteDriverActive) {
       const a = 1 - Math.exp(-10 * dt);
       carPhysics.x += (remoteCarRef.x - carPhysics.x) * a;
+      carPhysics.y += (remoteCarRef.y - carPhysics.y) * a;
       carPhysics.z += (remoteCarRef.z - carPhysics.z) * a;
       carPhysics.rotY = dampAngle(carPhysics.rotY, remoteCarRef.rotY, 10, dt);
+      carPhysics.pitch = damp(carPhysics.pitch, remoteCarRef.pitch, 10, dt);
+      carPhysics.roll = damp(carPhysics.roll, remoteCarRef.roll, 10, dt);
       carPhysics.speed += (remoteCarRef.speed - carPhysics.speed) * a;
       carPhysics.steerAngle = damp(carPhysics.steerAngle, remoteCarRef.steerAngle, 10, dt);
     } else {
       carPhysics.speed = damp(carPhysics.speed, 0, CAR_DRAG * 1.4, dt);
       carPhysics.steerAngle = damp(carPhysics.steerAngle, 0, 8, dt);
+      carPhysics.y = damp(carPhysics.y, getTerrainHeight(carPhysics.x, carPhysics.z, mapData), 10, dt);
     }
 
     // Real 4-wheel rolling spin (forward -Z means negative rotation.x!) + front steering pivot
@@ -376,14 +378,14 @@ export default function HubCar() {
     wheelSpinRef.current = carPhysics.wheelSpin;
     wheelSteerRef.current = carPhysics.steerAngle;
 
-    // Gentle suspension pitch (accel/brake) and body roll (cornering)
+    // Gentle suspension pitch (accel/brake) and body roll (cornering) layered on hill slope
     const accel = (carPhysics.speed - prevSpeedRef.current) / Math.max(dt, 0.001);
     prevSpeedRef.current = carPhysics.speed;
-    const targetPitch = Math.max(-0.045, Math.min(0.045, accel * 0.0032));
+    const suspPitch = Math.max(-0.045, Math.min(0.045, accel * 0.0032));
     const speedNorm = Math.min(1, Math.abs(carPhysics.speed) / MAX_CAR_SPEED);
-    const targetRoll = -carPhysics.steerAngle * 0.14 * speedNorm;
-    pitchRef.current = damp(pitchRef.current, targetPitch, 7, dt);
-    rollRef.current = damp(rollRef.current, targetRoll, 7, dt);
+    const suspRoll = -carPhysics.steerAngle * 0.14 * speedNorm;
+    pitchRef.current = damp(pitchRef.current, suspPitch, 7, dt);
+    rollRef.current = damp(rollRef.current, suspRoll, 7, dt);
 
     const isBraking = (isLocalDriver && throttle < 0) || carPhysics.speed < -0.15;
     for (const tm of tailMatRefs.current) {
@@ -391,12 +393,12 @@ export default function HubCar() {
     }
 
     if (chassisRef.current) {
-      chassisRef.current.rotation.x = pitchRef.current;
-      chassisRef.current.rotation.z = rollRef.current;
+      chassisRef.current.rotation.x = carPhysics.pitch + pitchRef.current;
+      chassisRef.current.rotation.z = carPhysics.roll + rollRef.current;
     }
 
     if (carRef.current) {
-      carRef.current.position.set(carPhysics.x, 0, carPhysics.z);
+      carRef.current.position.set(carPhysics.x, carPhysics.y, carPhysics.z);
       carRef.current.rotation.y = carPhysics.rotY;
     }
   });

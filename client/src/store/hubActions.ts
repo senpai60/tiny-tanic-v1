@@ -6,6 +6,8 @@ import {
 } from "../network/socketClient";
 import { boatPhysics, playerState, resetBoatInput } from "./boatInput";
 import { carPhysics, hubPlayerState } from "./hubState";
+import { useForestMapStore } from "./useForestMapStore";
+import { getTerrainHeight } from "../world/terrainUtils";
 import { remoteBoatRef } from "./multiplayerState";
 import { useBoatStore } from "./useBoatStore";
 
@@ -22,8 +24,15 @@ export function executeHubInteract(): void {
     requestCarEnter("passenger");
   } else if (prompt === "EXIT_CAR") {
     const sideOffset = store.hubMode === "CAR_DRIVER" ? -2.2 : 2.2;
-    hubPlayerState.x = carPhysics.x + Math.cos(carPhysics.rotY) * sideOffset;
-    hubPlayerState.z = carPhysics.z - Math.sin(carPhysics.rotY) * sideOffset;
+    const exitX = carPhysics.x + Math.cos(carPhysics.rotY) * sideOffset;
+    const exitZ = carPhysics.z - Math.sin(carPhysics.rotY) * sideOffset;
+    hubPlayerState.x = exitX;
+    hubPlayerState.z = exitZ;
+    hubPlayerState.y = getTerrainHeight(
+      exitX,
+      exitZ,
+      useForestMapStore.getState().mapData
+    );
     hubPlayerState.rotY = carPhysics.rotY;
     hubPlayerState.camYaw = carPhysics.rotY;
     requestCarExit();

@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
@@ -8,6 +8,8 @@ import { boatPhysics } from "../../store/boatInput";
 import { useBuilderToolStore } from "../../store/builderToolState";
 import { carPhysics, hubPlayerState } from "../../store/hubState";
 import { useBoatStore } from "../../store/useBoatStore";
+import { useForestMapStore } from "../../store/useForestMapStore";
+import { getTerrainHeight } from "../../world/terrainUtils";
 import Boat from "./Boat";
 import ForestHub from "./hub/ForestHub";
 import HubCar from "./hub/HubCar";
@@ -25,6 +27,7 @@ const HELM_LOOK_Z = -6.5;
 function CameraRig() {
   const gamePhase = useBoatStore((state) => state.gamePhase);
   const photoMode = useBoatStore((state) => state.photoMode);
+  const editorActive = useForestMapStore((state) => state.editorActive);
   const isDriving = useBoatStore(
     (state) => state.gamePhase === "RIVER_VOYAGE" && state.playerMode === "DRIVING"
   );
@@ -32,9 +35,9 @@ function CameraRig() {
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const swayRef = useRef(0);
   const { camera, gl } = useThree();
-  const desiredPos = useMemo(() => new THREE.Vector3(), []);
-  const desiredLook = useMemo(() => new THREE.Vector3(), []);
-  const lookTarget = useMemo(() => new THREE.Vector3(0, 1.35, -0.3), []);
+  const desiredPosRef = useRef(new THREE.Vector3());
+  const desiredLookRef = useRef(new THREE.Vector3());
+  const lookTargetRef = useRef(new THREE.Vector3(0, 1.35, -0.3));
 
   // Smooth click/touch drag-to-orbit camera around the player in HUB_FOREST on-foot mode
   useEffect(() => {
@@ -45,7 +48,7 @@ function CameraRig() {
 
     const onDown = (e: PointerEvent) => {
       const store = useBoatStore.getState();
-      if (store.photoMode || store.gamePhase !== "HUB_FOREST" || store.hubMode !== "ROAMING") return;
+      if (useForestMapStore.getState().editorActive || store.photoMode || store.gamePhase !== "HUB_FOREST" || store.hubMode !== "ROAMING") return;
       dragging = true;
       lastX = e.clientX;
       lastY = e.clientY;
@@ -104,10 +107,14 @@ function CameraRig() {
     }
   }, [photoMode, isDriving, gamePhase, camera]);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const store = useBoatStore.getState();
-    if (store.photoMode) return;
+    if (store.photoMode || useForestMapStore.getState().editorActive) return;
     const dt = Math.min(delta, 0.05);
+    const cam = state.camera;
+    const desiredPos = desiredPosRef.current;
+    const desiredLook = desiredLookRef.current;
+    const lookTarget = lookTargetRef.current;
 
     if (store.gamePhase === "HUB_FOREST") {
       const inCar = store.hubMode !== "ROAMING";
@@ -118,20 +125,18 @@ function CameraRig() {
         const cosY = Math.cos(carPhysics.rotY);
         desiredPos.set(
           carPhysics.x + sinY * 10.5,
-          5.2,
+          carPhysics.y + 5.2,
           carPhysics.z + cosY * 10.5
         );
         desiredLook.set(
           carPhysics.x - sinY * 3.5,
-          1.2,
+          carPhysics.y + 1.4,
           carPhysics.z - cosY * 3.5
         );
       } else {
-        // Stable camera-relative third-person orbit decoupled from player.rotY
-        // (prevents camera swinging & inverted A/D controls!)
         const dist = 8.2;
         const horiz = Math.cos(hubPlayerState.camPitch) * dist;
-        const height = 1.3 + Math.sin(hubPlayerState.camPitch) * dist;
+        const height = hubPlayerState.y + 1.3 + Math.sin(hubPlayerState.camPitch) * dist;
         const sinY = Math.sin(hubPlayerState.camYaw);
         const cosY = Math.cos(hubPlayerState.camYaw);
         desiredPos.set(
@@ -139,12 +144,18 @@ function CameraRig() {
           height,
           hubPlayerState.z + cosY * horiz
         );
-        desiredLook.set(hubPlayerState.x, 1.3, hubPlayerState.z);
+        desiredLook.set(hubPlayerState.x, hubPlayerState.y + 1.3, hubPlayerState.z);
       }
 
-      camera.position.lerp(desiredPos, t);
+      const mapData = useForestMapStore.getState().mapData;
+      const minDesiredY = getTerrainHeight(desiredPos.x, desiredPos.z, mapData) + 2.2;
+      if (desiredPos.y < minDesiredY) desiredPos.y = minDesiredY;
+
+      cam.position.lerp(desiredPos, t);
+      const minLiveY = getTerrainHeight(cam.position.x, cam.position.z, mapData) + 1.8;
+      if (cam.position.y < minLiveY) cam.position.y = minLiveY;
       lookTarget.lerp(desiredLook, t);
-      camera.lookAt(lookTarget);
+      cam.lookAt(lookTarget);
       return;
     }
 
@@ -171,13 +182,13 @@ function CameraRig() {
     );
 
     const t = 1 - Math.exp(-7 * dt);
-    camera.position.lerp(desiredPos, t);
+    cam.position.lerp(desiredPos, t);
     lookTarget.lerp(desiredLook, t);
-    camera.lookAt(lookTarget);
+    cam.lookAt(lookTarget);
   });
 
   const orbitEnabled =
-    photoMode || (gamePhase !== "HUB_FOREST" && !isDriving && !isDraggingWindow);
+    !editorActive && (photoMode || (gamePhase !== "HUB_FOREST" && !isDriving && !isDraggingWindow));
 
   return (
     <OrbitControls

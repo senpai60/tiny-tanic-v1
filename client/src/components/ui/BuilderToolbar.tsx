@@ -6,15 +6,16 @@ import {
 } from "../../config/boatBlueprint";
 import type { BoatBlueprint, BoatWindow } from "../../config/boatBlueprint";
 import { ROUTE_META } from "../../config/chunksConfig";
-import { LANDMARKS } from "../../config/forestConfig";
 import { emitStatePatch, requestCarExit } from "../../network/socketClient";
 import { resetBoatInput } from "../../store/boatInput";
 import { useBuilderToolStore } from "../../store/builderToolState";
-import { hubPlayerState, resetHubCarTo } from "../../store/hubState";
+import { resetHubCarTo, resetHubPlayerTo } from "../../store/hubState";
 import type { BuilderTab, BuilderTool } from "../../store/builderToolState";
 import { useBoatStore } from "../../store/useBoatStore";
 import type { SelectedRoute } from "../../store/useBoatStore";
+import { useForestMapStore } from "../../store/useForestMapStore";
 import { useMultiplayerStore } from "../../store/useMultiplayerStore";
+import { getTerrainHeight } from "../../world/terrainUtils";
 
 const TABS: Array<{ id: BuilderTab; label: string }> = [
   { id: "structure", label: "Structure" },
@@ -224,17 +225,12 @@ export default function BuilderToolbar() {
     resetBoatInput();
     requestCarExit();
 
-    // Place local player & car cleanly outside the Boat Yard facing the open road/car
-    // (When connected, server broadcasts `hub:spawn` to sync BOTH players identically!)
-    hubPlayerState.x = LANDMARKS.boatYard.returnPlayerPos.x;
-    hubPlayerState.z = LANDMARKS.boatYard.returnPlayerPos.z;
-    hubPlayerState.rotY = LANDMARKS.boatYard.returnCamYaw;
-    hubPlayerState.camYaw = LANDMARKS.boatYard.returnCamYaw;
-    resetHubCarTo(
-      LANDMARKS.boatYard.parkingPos.x,
-      LANDMARKS.boatYard.parkingPos.z,
-      LANDMARKS.boatYard.parkingPos.rotY
-    );
+    // Place local player & car cleanly outside the Boat Yard from data-driven mapData
+    const mapData = useForestMapStore.getState().mapData;
+    const by = mapData.landmarks.boatYard;
+    const h = getTerrainHeight(by.x, by.z, mapData);
+    resetHubPlayerTo(by.x - 4, by.z + 3, by.rotY, by.rotY, h);
+    resetHubCarTo(by.x, by.z, by.rotY, h);
 
     setSelectedWindowId(null);
     setLaunchError(null);

@@ -33,8 +33,11 @@ export interface RoomCarState {
 
 export interface CarTransformPayload {
   x: number;
+  y?: number;
   z: number;
   rotY: number;
+  pitch?: number;
+  roll?: number;
   speed: number;
   steerAngle: number;
 }
