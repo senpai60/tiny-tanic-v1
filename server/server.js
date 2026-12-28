@@ -303,12 +303,17 @@ function sanitizePatch(room, socketId, rawPatch) {
   return Object.keys(clean).length > 0 ? clean : null;
 }
 
+const rawClientUrl = process.env.CLIENT_URL;
+const socketCorsOrigin = rawClientUrl
+  ? rawClientUrl.split(",").map((s) => s.trim()).filter(Boolean)
+  : "*";
+
 const app = createApp(rooms);
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: true,
-    credentials: true,
+    origin: socketCorsOrigin,
+    credentials: socketCorsOrigin !== "*",
   },
 });
 

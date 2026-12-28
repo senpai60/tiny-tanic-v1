@@ -58,6 +58,7 @@ export default function HubHUD() {
   const hubPrompt = useBoatStore((state) => state.hubPrompt);
   const boatReadyAtDock = useBoatStore((state) => state.boatReadyAtDock);
   const hubMode = useBoatStore((state) => state.hubMode);
+  const showTouchControls = useBoatStore((state) => state.showTouchControls);
 
   if (!hasEntered || gamePhase !== "HUB_FOREST") return null;
 
@@ -135,64 +136,68 @@ export default function HubHUD() {
         </button>
       )}
 
-      {/* Bottom mobile touch controls */}
-      <div
-        style={{
-          position: "absolute",
-          left: 20,
-          bottom: 22,
-          display: "flex",
-          gap: 12,
-          pointerEvents: "auto",
-        }}
-      >
-        <button type="button" style={padStyle} {...touchHandlers("left")}>
-          ◀
-        </button>
-        <button type="button" style={padStyle} {...touchHandlers("right")}>
-          ▶
-        </button>
-      </div>
+      {/* Legacy discrete touch pads (hidden when analog Virtual Joystick is active) */}
+      {!showTouchControls && (
+        <>
+          <div
+            style={{
+              position: "absolute",
+              left: 20,
+              bottom: 22,
+              display: "flex",
+              gap: 12,
+              pointerEvents: "auto",
+            }}
+          >
+            <button type="button" style={padStyle} {...touchHandlers("left")}>
+              ◀
+            </button>
+            <button type="button" style={padStyle} {...touchHandlers("right")}>
+              ▶
+            </button>
+          </div>
 
-      <div
-        style={{
-          position: "absolute",
-          left: "50%",
-          bottom: 28,
-          transform: "translateX(-50%)",
-          padding: "5px 12px",
-          borderRadius: 999,
-          background: "rgba(15, 23, 42, 0.38)",
-          color: "rgba(248, 250, 252, 0.8)",
-          fontSize: 12,
-          whiteSpace: "nowrap",
-        }}
-      >
-        {hubMode === "CAR_DRIVER"
-          ? "DRIVING CAR · WASD / Arrows · [F] Exit"
-          : hubMode === "CAR_PASSENGER"
-            ? "PASSENGER · Enjoy the ride · [F] Exit"
-            : "FOREST HUB · WASD to walk · Drag / Q-E to look · [F] Interact"}
-      </div>
+          <div
+            style={{
+              position: "absolute",
+              left: "50%",
+              bottom: 28,
+              transform: "translateX(-50%)",
+              padding: "5px 12px",
+              borderRadius: 999,
+              background: "rgba(15, 23, 42, 0.38)",
+              color: "rgba(248, 250, 252, 0.8)",
+              fontSize: 12,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {hubMode === "CAR_DRIVER"
+              ? "DRIVING CAR · WASD / Arrows · [F] Exit"
+              : hubMode === "CAR_PASSENGER"
+                ? "PASSENGER · Enjoy the ride · [F] Exit"
+                : "FOREST HUB · WASD to walk · Drag / Q-E to look · [F] Interact"}
+          </div>
 
-      <div
-        style={{
-          position: "absolute",
-          right: 20,
-          bottom: 22,
-          display: "flex",
-          flexDirection: "column",
-          gap: 12,
-          pointerEvents: "auto",
-        }}
-      >
-        <button type="button" style={padStyle} {...touchHandlers("forward")}>
-          ▲
-        </button>
-        <button type="button" style={padStyle} {...touchHandlers("backward")}>
-          ▼
-        </button>
-      </div>
+          <div
+            style={{
+              position: "absolute",
+              right: 20,
+              bottom: 22,
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              pointerEvents: "auto",
+            }}
+          >
+            <button type="button" style={padStyle} {...touchHandlers("forward")}>
+              ▲
+            </button>
+            <button type="button" style={padStyle} {...touchHandlers("backward")}>
+              ▼
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

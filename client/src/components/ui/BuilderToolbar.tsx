@@ -322,7 +322,7 @@ export default function BuilderToolbar() {
           position: "absolute",
           top: 62,
           right: 18,
-          width: 268,
+          width: "min(268px, calc(100vw - 36px))",
           padding: 12,
           borderRadius: 16,
           background: "rgba(15, 23, 42, 0.84)",
@@ -476,8 +476,11 @@ export default function BuilderToolbar() {
           boxSizing: "border-box",
         }}
       >
-        {/* Mode Tabs */}
-        <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+        {/* Mode Tabs (horizontally scrollable on narrow mobile screens) */}
+        <div
+          className="builder-scroll"
+          style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "nowrap" }}
+        >
           {TABS.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -521,13 +524,15 @@ export default function BuilderToolbar() {
           </div>
         </div>
 
-        {/* Active Tab Tool Strip */}
+        {/* Active Tab Tool Strip (horizontally scrollable on narrow mobile screens) */}
         <div
+          className="builder-scroll"
           style={{
             display: "flex",
             alignItems: "center",
             gap: 8,
-            flexWrap: "wrap",
+            flexWrap: "nowrap",
+            paddingBottom: 2,
           }}
         >
           {activeTab === "structure" && (

@@ -15,6 +15,7 @@ export default function AudioWidget() {
   const hubMode = useBoatStore((state) => state.hubMode);
   const playerMode = useBoatStore((state) => state.playerMode);
   const radio = useBoatStore((state) => state.radio);
+  const showTouchControls = useBoatStore((state) => state.showTouchControls);
   const setField = useBoatStore((state) => state.setField);
 
   const [muted, setMuted] = useState(audioManager.isMuted());
@@ -153,6 +154,27 @@ export default function AudioWidget() {
             cursor: "pointer",
           }}
         />
+        <button
+          type="button"
+          onClick={() => setField("showTouchControls", !showTouchControls)}
+          aria-label={showTouchControls ? "Hide touch joystick" : "Show touch joystick"}
+          title={showTouchControls ? "Touch Controls: ON" : "Touch Controls: OFF"}
+          style={{
+            marginLeft: 2,
+            background: showTouchControls
+              ? "rgba(56, 189, 248, 0.25)"
+              : "transparent",
+            border: "none",
+            borderRadius: 999,
+            padding: "2px 6px",
+            color: showTouchControls ? "#7dd3fc" : "rgba(203, 213, 225, 0.72)",
+            fontSize: 11,
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          JOY
+        </button>
       </div>
 
       {/* Synced Co-op Car & Cabin Radio Widget */}
@@ -161,7 +183,7 @@ export default function AudioWidget() {
           style={{
             position: "absolute",
             left: 20,
-            bottom: 92,
+            bottom: showTouchControls ? 156 : 92,
             pointerEvents: "auto",
             display: "flex",
             alignItems: "center",

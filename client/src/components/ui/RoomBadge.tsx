@@ -12,7 +12,34 @@ export default function RoomBadge() {
   const players = useMultiplayerStore((state) => state.players);
   const [copied, setCopied] = useState(false);
 
-  if (!hasEntered || mpStatus !== "connected" || !roomId) return null;
+  if (!hasEntered) return null;
+
+  if (mpStatus === "error" && roomId) {
+    return (
+      <div
+        style={{
+          position: "fixed",
+          top: 18,
+          left: 18,
+          zIndex: 45,
+          padding: "8px 14px",
+          borderRadius: 999,
+          border: "1px solid rgba(248, 113, 113, 0.65)",
+          background: "rgba(127, 29, 29, 0.85)",
+          backdropFilter: "blur(12px)",
+          color: "#fee2e2",
+          fontSize: 12,
+          fontWeight: 600,
+          fontFamily: "system-ui, -apple-system, sans-serif",
+          boxShadow: "0 8px 24px rgba(0, 0, 0, 0.35)",
+        }}
+      >
+        Connection lost — reconnecting...
+      </div>
+    );
+  }
+
+  if (mpStatus !== "connected" || !roomId) return null;
 
   const playerCount = Object.keys(players).length;
 

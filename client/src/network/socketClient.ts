@@ -122,7 +122,8 @@ function ensureSocket(): Socket {
     socket = io(SERVER_URL, {
       autoConnect: false,
       transports: ["websocket", "polling"],
-      reconnectionAttempts: 5,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 1200,
     });
   }
 
@@ -267,7 +268,14 @@ function ensureSocket(): Socket {
     socket.on("disconnect", () => {
       const mp = useMultiplayerStore.getState();
       if (mp.status === "connected") {
-        mp.setConnection("error", "Disconnected from server. Reconnecting...");
+        mp.setConnection("error", "Connection lost — reconnecting...");
+      }
+    });
+
+    socket.on("connect", () => {
+      const mp = useMultiplayerStore.getState();
+      if (mp.roomId && mp.status === "error") {
+        mp.setConnection("connected", null);
       }
     });
 

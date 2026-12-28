@@ -96,6 +96,7 @@ export default function DriveHUD() {
   const currentChunkIndex = useBoatStore((state) => state.currentChunkIndex);
   const autoTurningToast = useBoatStore((state) => state.autoTurningToast);
   const activityToast = useBoatStore((state) => state.activityToast);
+  const showTouchControls = useBoatStore((state) => state.showTouchControls);
 
   const routeChunks = getChunksForRoute(selectedRoute);
   const currentChunk = routeChunks[currentChunkIndex] ?? routeChunks[0];
@@ -597,97 +598,100 @@ export default function DriveHUD() {
         </div>
       )}
 
-      {/* Bottom mobile touch controls */}
-      <div
-        style={{
-          position: "absolute",
-          left: 20,
-          bottom: 22,
-          display: "flex",
-          gap: 12,
-          pointerEvents: "auto",
-        }}
-      >
-        <button
-          type="button"
-          aria-label={isDriving ? "Steer Left" : "Walk Left"}
-          style={padButtonStyle}
-          {...touchButtonHandlers("left")}
-        >
-          ◀
-        </button>
-        <button
-          type="button"
-          aria-label={isDriving ? "Steer Right" : "Walk Right"}
-          style={padButtonStyle}
-          {...touchButtonHandlers("right")}
-        >
-          ▶
-        </button>
-      </div>
+      {/* Legacy discrete touch pads (hidden when analog Virtual Joystick is active) */}
+      {!showTouchControls && (
+        <>
+          <div
+            style={{
+              position: "absolute",
+              left: 20,
+              bottom: 22,
+              display: "flex",
+              gap: 12,
+              pointerEvents: "auto",
+            }}
+          >
+            <button
+              type="button"
+              aria-label={isDriving ? "Steer Left" : "Walk Left"}
+              style={padButtonStyle}
+              {...touchButtonHandlers("left")}
+            >
+              ◀
+            </button>
+            <button
+              type="button"
+              aria-label={isDriving ? "Steer Right" : "Walk Right"}
+              style={padButtonStyle}
+              {...touchButtonHandlers("right")}
+            >
+              ▶
+            </button>
+          </div>
 
-      {/* Subtle mode + keyboard hint */}
-      <div
-        style={{
-          position: "absolute",
-          left: "50%",
-          bottom: 28,
-          transform: "translateX(-50%)",
-          padding: "5px 12px",
-          borderRadius: 999,
-          background: "rgba(15, 23, 42, 0.38)",
-          color: "rgba(248, 250, 252, 0.78)",
-          fontSize: 12,
-          letterSpacing: "0.03em",
-          whiteSpace: "nowrap",
-        }}
-      >
-        {isDriving
-          ? isAnchored
-            ? "ANCHORED · [G] Raise Anchor · [F] Leave Helm"
-            : nearDockZone
-              ? "DRIVING · [G] Anchor · [F] Leave Helm"
-              : "DRIVING · WASD / Arrows · [F] Leave Helm"
-          : isChilling
-            ? "CHILLING · [F] Stand Up"
-            : lockedByOther
-              ? `ROAMING · ${driverName} is driving`
-              : "ROAMING · WASD to explore boat"}
-      </div>
+          <div
+            style={{
+              position: "absolute",
+              left: "50%",
+              bottom: 28,
+              transform: "translateX(-50%)",
+              padding: "5px 12px",
+              borderRadius: 999,
+              background: "rgba(15, 23, 42, 0.38)",
+              color: "rgba(248, 250, 252, 0.78)",
+              fontSize: 12,
+              letterSpacing: "0.03em",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {isDriving
+              ? isAnchored
+                ? "ANCHORED · [G] Raise Anchor · [F] Leave Helm"
+                : nearDockZone
+                  ? "DRIVING · [G] Anchor · [F] Leave Helm"
+                  : "DRIVING · WASD / Arrows · [F] Leave Helm"
+              : isChilling
+                ? "CHILLING · [F] Stand Up"
+                : lockedByOther
+                  ? `ROAMING · ${driverName} is driving`
+                  : "ROAMING · WASD to explore boat"}
+          </div>
 
-      <div
-        style={{
-          position: "absolute",
-          right: 20,
-          bottom: 22,
-          display: "flex",
-          flexDirection: "column",
-          gap: 12,
-          pointerEvents: "auto",
-        }}
-      >
-        <button
-          type="button"
-          aria-label={isDriving ? "Forward" : "Walk Forward"}
-          style={padButtonStyle}
-          {...touchButtonHandlers("forward")}
-        >
-          ▲
-        </button>
-        <button
-          type="button"
-          aria-label={isDriving ? "Brake" : "Walk Back"}
-          title={isDriving ? "Brake" : "Walk Back"}
-          style={{
-            ...padButtonStyle,
-            fontSize: isDriving ? 13 : 20,
-            letterSpacing: "0.02em",
-          }}
-          {...touchButtonHandlers("backward")}
-        >
-          {isDriving ? "BRK" : "▼"}
-        </button>
-      </div>
+          <div
+            style={{
+              position: "absolute",
+              right: 20,
+              bottom: 22,
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              pointerEvents: "auto",
+            }}
+          >
+            <button
+              type="button"
+              aria-label={isDriving ? "Forward" : "Walk Forward"}
+              style={padButtonStyle}
+              {...touchButtonHandlers("forward")}
+            >
+              ▲
+            </button>
+            <button
+              type="button"
+              aria-label={isDriving ? "Brake" : "Walk Back"}
+              title={isDriving ? "Brake" : "Walk Back"}
+              style={{
+                ...padButtonStyle,
+                fontSize: isDriving ? 13 : 20,
+                letterSpacing: "0.02em",
+              }}
+              {...touchButtonHandlers("backward")}
+            >
+              {isDriving ? "BRK" : "▼"}
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

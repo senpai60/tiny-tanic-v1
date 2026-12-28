@@ -235,6 +235,23 @@ export default function LobbyOverlay() {
           Play Solo (Offline)
         </button>
 
+        {isConnecting && (
+          <div
+            style={{
+              marginTop: 12,
+              padding: "9px 12px",
+              borderRadius: 10,
+              background: "rgba(14, 116, 144, 0.25)",
+              border: "1px solid rgba(56, 189, 248, 0.45)",
+              color: "#bae6fd",
+              fontSize: 12,
+              textAlign: "center",
+            }}
+          >
+            Connecting to river server...
+          </div>
+        )}
+
         {displayError && (
           <div
             style={{

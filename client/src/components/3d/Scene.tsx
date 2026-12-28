@@ -194,7 +194,7 @@ function ActiveSceneContent() {
 
 export default function Scene() {
   return (
-    <Canvas camera={{ position: [0, 5.2, 34], fov: 50 }}>
+    <Canvas dpr={[1, 1.5]} camera={{ position: [0, 5.2, 34], fov: 50 }}>
       <ActiveSceneContent />
       <CameraRig />
     </Canvas>

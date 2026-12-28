@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { sendChatMessage } from "../../network/socketClient";
+import { useBoatStore } from "../../store/useBoatStore";
 import { useMultiplayerStore } from "../../store/useMultiplayerStore";
 
 function formatTime(timestamp: number): string {
@@ -17,6 +18,7 @@ export default function ChatDrawer() {
   const isChatOpen = useMultiplayerStore((state) => state.isChatOpen);
   const setChatOpen = useMultiplayerStore((state) => state.setChatOpen);
   const selfId = useMultiplayerStore((state) => state.selfId);
+  const showTouchControls = useBoatStore((state) => state.showTouchControls);
 
   const [draft, setDraft] = useState("");
   const listEndRef = useRef<HTMLDivElement>(null);
@@ -52,7 +54,7 @@ export default function ChatDrawer() {
       style={{
         position: "fixed",
         right: 20,
-        bottom: 162, // Sits cleanly above the bottom-right Forward/Brake pad
+        bottom: showTouchControls ? 174 : 162,
         zIndex: 30,
         pointerEvents: "none",
         display: "flex",

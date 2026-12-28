@@ -67,6 +67,7 @@ export interface BoatState {
 
   // Builder UI slow state (0..2 = Floor 1, Floor 2, Floor 3)
   builderFloor: 0 | 1 | 2;
+  showTouchControls: boolean;
 
   // Hub Forest slow UI state
   hubMode: HubMode;
@@ -121,6 +122,10 @@ export interface BoatActions {
 export type BoatStore = BoatState & BoatActions;
 
 const INITIAL_BLUEPRINT = createStarterBasePreset();
+const DETECT_TOUCH =
+  typeof window !== "undefined" &&
+  (Boolean(window.matchMedia?.("(pointer: coarse)").matches) ||
+    "ontouchstart" in window);
 
 export const useBoatStore = create<BoatStore>()((set) => ({
   gamePhase: "HUB_FOREST",
@@ -147,6 +152,7 @@ export const useBoatStore = create<BoatStore>()((set) => ({
   isCooking: false,
 
   builderFloor: 0,
+  showTouchControls: DETECT_TOUCH,
   hubMode: "ROAMING",
   hubPrompt: null,
 

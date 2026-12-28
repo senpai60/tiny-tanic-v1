@@ -4,10 +4,15 @@ import express from "express";
 export function createApp(rooms) {
   const app = express();
 
+  const rawOrigin = process.env.CLIENT_URL;
+  const corsOrigin = rawOrigin
+    ? rawOrigin.split(",").map((s) => s.trim()).filter(Boolean)
+    : "*";
+
   app.use(
     cors({
-      origin: true,
-      credentials: true,
+      origin: corsOrigin,
+      credentials: corsOrigin !== "*",
     })
   );
   app.use(express.json());

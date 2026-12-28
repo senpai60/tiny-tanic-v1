@@ -15,9 +15,11 @@ export interface InputAxes {
 export const boatInput: {
   keyboard: InputAxes;
   touch: InputAxes;
+  analog: { x: number; y: number }; // -1..1 from mobile thumb joystick (x: right+, y: forward+)
 } = {
   keyboard: { left: false, right: false, forward: false, backward: false },
   touch: { left: false, right: false, forward: false, backward: false },
+  analog: { x: 0, y: 0 },
 };
 
 /**
@@ -65,13 +67,15 @@ export const playerState: PlayerLocalState = {
 export function getSteerInput(): number {
   const left = boatInput.keyboard.left || boatInput.touch.left;
   const right = boatInput.keyboard.right || boatInput.touch.right;
-  return (right ? 1 : 0) - (left ? 1 : 0);
+  const discrete = (right ? 1 : 0) - (left ? 1 : 0);
+  return Math.max(-1, Math.min(1, discrete + boatInput.analog.x));
 }
 
 export function getThrottleInput(): number {
   const forward = boatInput.keyboard.forward || boatInput.touch.forward;
   const backward = boatInput.keyboard.backward || boatInput.touch.backward;
-  return (forward ? 1 : 0) - (backward ? 1 : 0);
+  const discrete = (forward ? 1 : 0) - (backward ? 1 : 0);
+  return Math.max(-1, Math.min(1, discrete + boatInput.analog.y));
 }
 
 export function resetBoatInput(): void {
@@ -83,4 +87,6 @@ export function resetBoatInput(): void {
   boatInput.touch.right = false;
   boatInput.touch.forward = false;
   boatInput.touch.backward = false;
+  boatInput.analog.x = 0;
+  boatInput.analog.y = 0;
 }
