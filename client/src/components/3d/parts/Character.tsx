@@ -1,8 +1,8 @@
 import { useRef } from "react";
 import type { RefObject } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
-import type * as THREE from "three";
+import * as THREE from "three";
 import {
   findClimbableTiles,
   findHelmTile,
@@ -11,10 +11,13 @@ import {
   getPropCollisionBoxes,
   getSafeFloorSpawn,
   getWallCollisionBoxes,
+  gridToLocalX,
+  gridToLocalZ,
   isPointOnFloor,
+  parseTileKey,
   TILE_SIZE,
 } from "../../../config/boatBlueprint";
-import type { Box2D } from "../../../config/boatBlueprint";
+import type { BoatBlueprint, Box2D, PropType } from "../../../config/boatBlueprint";
 import { emitPlayerMove } from "../../../network/socketClient";
 import {
   boatPhysics,
@@ -32,6 +35,30 @@ const PLAYER_R = 0.22;
 const MOVE_SEND_INTERVAL_MS = 50; // ~20Hz outgoing sync
 const HELM_INTERACT_RADIUS = 1.65;
 const LADDER_INTERACT_RADIUS = 1.25;
+const STOVE_INTERACT_RADIUS = 1.65;
+const BED_INTERACT_RADIUS = 1.55;
+
+function findNearestPropTile(
+  bp: BoatBlueprint,
+  prop: PropType,
+  floorLevel: number,
+  px: number,
+  pz: number
+): { x: number; z: number; dist: number } | null {
+  let best: { x: number; z: number; dist: number } | null = null;
+  for (const [key, tile] of Object.entries(bp.tiles)) {
+    if (tile.prop !== prop) continue;
+    const c = parseTileKey(key);
+    if (!c || c.y !== floorLevel) continue;
+    const lx = gridToLocalX(c.x);
+    const lz = gridToLocalZ(c.z);
+    const dist = Math.hypot(px - lx, pz - lz);
+    if (!best || dist < best.dist) {
+      best = { x: lx, z: lz, dist };
+    }
+  }
+  return best;
+}
 
 function resolveCircleAABB(
   pos: { x: number; z: number },
@@ -188,9 +215,12 @@ export default function Character() {
   const leftArmRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const emoteRef = useRef<HTMLDivElement>(null);
   const walkPhaseRef = useRef(0);
   const lastEmitRef = useRef(0);
   const lastSentRef = useRef({ x: NaN, y: NaN, z: NaN, floor: -1, yaw: NaN, mode: "" });
+  const camDirRef = useRef(new THREE.Vector3());
+  const { camera } = useThree();
 
   const selfColor = useMultiplayerStore((state) =>
     state.selfId && state.players[state.selfId]
@@ -205,11 +235,14 @@ export default function Character() {
     const bp = store.boatBlueprint;
     const isBuilder = store.gamePhase === "BOAT_BUILDER";
     const isDriving = !isBuilder && store.playerMode === "DRIVING";
+    const isChilling = !isBuilder && store.playerMode === "CHILLING";
     const helm = findHelmTile(bp);
     const climbables = findClimbableTiles(bp);
+    const nearestBed = findNearestPropTile(bp, "bed", playerState.floorLevel, playerState.x, playerState.z);
+    const nearestStove = findNearestPropTile(bp, "stove", playerState.floorLevel, playerState.x, playerState.z);
 
-    // Sync local player's floor level smoothly (Floor 0 <-> 1 <-> 2)
-    const targetY = floorTopY(playerState.floorLevel);
+    // Sync local player's floor level smoothly (Floor 0 <-> 1 <-> 2; +0.25 seated on bed)
+    const targetY = floorTopY(playerState.floorLevel) + (isChilling ? 0.25 : 0);
     playerState.y = damp(playerState.y, targetY, 9, dt);
 
     if (isDriving && helm) {
@@ -218,9 +251,43 @@ export default function Character() {
       playerState.z = damp(playerState.z, helm.localZ - 0.14, 8, dt);
       playerState.yaw = dampAngle(playerState.yaw, 0, 8, dt);
       playerState.isMoving = false;
+    } else if (isChilling && nearestBed) {
+      playerState.x = damp(playerState.x, nearestBed.x, 8, dt);
+      playerState.z = damp(playerState.z, nearestBed.z + 0.08, 8, dt);
+      playerState.yaw = dampAngle(playerState.yaw, Math.PI, 8, dt);
+      playerState.isMoving = false;
     } else if (!isBuilder) {
-      const inputX = getSteerInput();
-      const inputZ = -getThrottleInput();
+      // Camera-relative walking converted into boat-local space so W/A/S/D always match
+      // the screen even after turning the boat or orbiting the camera!
+      const inputRight = getSteerInput();
+      const inputForward = getThrottleInput();
+      let moveX = 0;
+      let moveZ = 0;
+
+      if (inputRight !== 0 || inputForward !== 0) {
+        camera.getWorldDirection(camDirRef.current);
+        let fwdX = camDirRef.current.x;
+        let fwdZ = camDirRef.current.z;
+        const fwdLen = Math.hypot(fwdX, fwdZ);
+        if (fwdLen > 1e-4) {
+          fwdX /= fwdLen;
+          fwdZ /= fwdLen;
+        } else {
+          fwdX = 0;
+          fwdZ = -1;
+        }
+        const rightX = -fwdZ;
+        const rightZ = fwdX;
+
+        const worldX = fwdX * inputForward + rightX * inputRight;
+        const worldZ = fwdZ * inputForward + rightZ * inputRight;
+
+        // Rotate world movement direction by -boatPhysics.yaw into boat-local X/Z
+        const cosY = Math.cos(boatPhysics.yaw);
+        const sinY = Math.sin(boatPhysics.yaw);
+        moveX = worldX * cosY - worldZ * sinY;
+        moveZ = worldX * sinY + worldZ * cosY;
+      }
 
       // Ensure player is on a valid deck tile if a preset swapped underneath them
       if (!isPointOnFloor(bp, playerState.floorLevel, playerState.x, playerState.z, 0.05)) {
@@ -229,8 +296,6 @@ export default function Character() {
         playerState.z = safe.z;
       }
 
-      let moveX = inputX;
-      let moveZ = inputZ;
       const mag = Math.hypot(moveX, moveZ);
       if (mag > 0) {
         moveX /= mag;
@@ -282,6 +347,7 @@ export default function Character() {
     const nextNearLadder =
       !isBuilder &&
       !isDriving &&
+      !isChilling &&
       climbables.some(
         (c) =>
           (c.coord.y === playerState.floorLevel ||
@@ -289,6 +355,20 @@ export default function Character() {
           Math.hypot(playerState.x - c.localX, playerState.z - c.localZ) <=
             LADDER_INTERACT_RADIUS
       );
+
+    const nextNearStove =
+      !isBuilder &&
+      !isDriving &&
+      !isChilling &&
+      nearestStove !== null &&
+      nearestStove.dist <= STOVE_INTERACT_RADIUS;
+
+    const nextNearBed =
+      !isBuilder &&
+      !isDriving &&
+      !isChilling &&
+      nearestBed !== null &&
+      nearestBed.dist <= BED_INTERACT_RADIUS;
 
     playerState.nearHelm = nextNearHelm;
     playerState.nearLadder = nextNearLadder;
@@ -298,6 +378,12 @@ export default function Character() {
     }
     if (nextNearLadder !== store.nearLadder) {
       store.setField("nearLadder", nextNearLadder);
+    }
+    if (nextNearStove !== store.nearStove) {
+      store.setField("nearStove", nextNearStove);
+    }
+    if (nextNearBed !== store.nearBed) {
+      store.setField("nearBed", nextNearBed);
     }
     if (playerState.floorLevel !== store.playerFloor) {
       store.setField("playerFloor", playerState.floorLevel);
@@ -347,6 +433,19 @@ export default function Character() {
       }
     }
 
+    // 2.5-second floating chicken emote burst on eating
+    if (emoteRef.current) {
+      const elapsed = Date.now() - store.emoteBurstAt;
+      if (store.emoteBurstAt > 0 && elapsed < 2500) {
+        const p = elapsed / 2500;
+        emoteRef.current.style.display = "block";
+        emoteRef.current.style.opacity = String(1 - p * p);
+        emoteRef.current.style.transform = `translateY(${-p * 38}px) scale(${1 + Math.sin(p * Math.PI) * 0.35})`;
+      } else {
+        emoteRef.current.style.display = "none";
+      }
+    }
+
     if (rootRef.current) {
       rootRef.current.position.set(playerState.x, playerState.y, playerState.z);
       rootRef.current.rotation.y = playerState.yaw;
@@ -363,16 +462,18 @@ export default function Character() {
 
     if (bodyRef.current) {
       bodyRef.current.position.y = bounce;
-      bodyRef.current.rotation.x = playerState.isMoving ? 0.08 : 0;
+      bodyRef.current.rotation.x = playerState.isMoving ? 0.08 : isChilling ? -0.1 : 0;
       bodyRef.current.rotation.z = isDriving ? boatPhysics.rudderAngle * 0.14 : 0;
     }
     if (leftLegRef.current && rightLegRef.current) {
-      leftLegRef.current.rotation.x = damp(leftLegRef.current.rotation.x, swing, 12, dt);
-      rightLegRef.current.rotation.x = damp(rightLegRef.current.rotation.x, -swing, 12, dt);
+      const targetLeg = isChilling ? Math.PI / 2.2 : swing;
+      const targetLegR = isChilling ? Math.PI / 2.2 : -swing;
+      leftLegRef.current.rotation.x = damp(leftLegRef.current.rotation.x, targetLeg, 12, dt);
+      rightLegRef.current.rotation.x = damp(rightLegRef.current.rotation.x, targetLegR, 12, dt);
     }
     if (leftArmRef.current && rightArmRef.current) {
-      const targetLeftArm = isDriving ? 0.08 : -swing * 0.85;
-      const targetRightArm = isDriving ? 0.65 : swing * 0.85;
+      const targetLeftArm = isDriving ? 0.08 : isChilling ? 0.25 : -swing * 0.85;
+      const targetRightArm = isDriving ? 0.65 : isChilling ? 0.25 : swing * 0.85;
       leftArmRef.current.rotation.x = damp(leftArmRef.current.rotation.x, targetLeftArm, 10, dt);
       rightArmRef.current.rotation.x = damp(rightArmRef.current.rotation.x, targetRightArm, 10, dt);
     }
@@ -391,8 +492,26 @@ export default function Character() {
       <Html
         position={[0, 1.92, 0]}
         center
-        style={{ pointerEvents: "none", userSelect: "none" }}
+        style={{
+          pointerEvents: "none",
+          userSelect: "none",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 4,
+        }}
       >
+        <div
+          ref={emoteRef}
+          style={{
+            display: "none",
+            fontSize: 24,
+            filter: "drop-shadow(0 4px 10px rgba(0,0,0,0.45))",
+            whiteSpace: "nowrap",
+          }}
+        >
+          🍗✨
+        </div>
         <div
           ref={bubbleRef}
           style={{

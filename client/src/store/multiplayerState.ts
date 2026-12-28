@@ -1,4 +1,5 @@
 import type { BoatBlueprint } from "../config/boatBlueprint";
+import type { InventoryItemId } from "../config/chunksConfig";
 import type {
   GamePhase,
   HubMode,
@@ -6,7 +7,12 @@ import type {
   TimeOfDay,
 } from "./useBoatStore";
 
-export type NetworkPlayerState = "ROAMING" | "DRIVING" | "CAR_DRIVER" | "CAR_PASSENGER";
+export type NetworkPlayerState =
+  | "ROAMING"
+  | "DRIVING"
+  | "CHILLING"
+  | "CAR_DRIVER"
+  | "CAR_PASSENGER";
 
 export interface PlayerSnapshot {
   id: string;
@@ -38,6 +44,11 @@ export interface RoomBoatState {
   gamePhase?: GamePhase;
   selectedRoute?: SelectedRoute;
   boatReadyAtDock?: boolean;
+  inventory?: InventoryItemId[];
+  collectedDropIds?: string[];
+  isAnchored?: boolean;
+  cookingStartedAt?: number | null;
+  chickenReady?: boolean;
   woodColor: string;
   boatName: string;
   timeOfDay: TimeOfDay;

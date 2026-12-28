@@ -551,34 +551,42 @@ function TileBed({ position }: { position: [number, number, number] }) {
 function TileStove({
   position,
   isCooking,
+  chickenReady,
 }: {
   position: [number, number, number];
   isCooking: boolean;
+  chickenReady: boolean;
 }) {
   const flameRef = useRef<THREE.Mesh>(null);
+  const readyOrbRef = useRef<THREE.Mesh>(null);
   const puffRefs = useRef<(THREE.Mesh | null)[]>([]);
   const matRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([]);
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;
     if (flameRef.current) {
-      const f = 0.92 + Math.sin(t * 18) * 0.12;
-      flameRef.current.scale.set(f, 1, f);
+      const f = 0.96 + Math.sin(t * 22) * 0.16;
+      flameRef.current.scale.set(f, isCooking ? 1.55 : 1, f);
     }
-    if (isCooking) {
+    if (readyOrbRef.current) {
+      readyOrbRef.current.position.y = 1.24 + Math.sin(t * 3.8) * 0.06;
+      readyOrbRef.current.scale.setScalar(0.95 + Math.sin(t * 4.5) * 0.12);
+    }
+    if (isCooking || chickenReady) {
       for (let i = 0; i < STEAM_OFFSETS.length; i++) {
         const m = puffRefs.current[i];
         const mat = matRefs.current[i];
         const cfg = STEAM_OFFSETS[i];
         if (!m || !mat) continue;
-        const p = (t * 0.45 + cfg.phase) % 1;
+        const speed = isCooking ? 0.85 : 0.4;
+        const p = (t * speed + cfg.phase) % 1;
         m.position.set(
-          cfg.x + Math.sin(t * 1.9 + i * 1.3) * 0.04,
-          p * 0.65,
-          cfg.z + Math.cos(t * 1.5 + i * 1.7) * 0.035
+          cfg.x + Math.sin(t * 2.2 + i * 1.3) * (isCooking ? 0.065 : 0.04),
+          p * (isCooking ? 0.95 : 0.62),
+          cfg.z + Math.cos(t * 1.8 + i * 1.7) * (isCooking ? 0.055 : 0.035)
         );
-        m.scale.setScalar(0.45 + p * 0.95);
-        mat.opacity = Math.sin(p * Math.PI) * 0.42;
+        m.scale.setScalar(isCooking ? 0.62 + p * 1.25 : 0.45 + p * 0.85);
+        mat.opacity = Math.sin(p * Math.PI) * (isCooking ? 0.68 : 0.34);
       }
     }
   });
@@ -602,14 +610,23 @@ function TileStove({
         <meshStandardMaterial color="#e11d48" roughness={0.4} />
       </mesh>
       {isCooking && (
-        <mesh ref={flameRef} position={[0, 0.798, 0.04]} rotation={[-Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.07, 0.014, 8, 16]} />
-          <meshStandardMaterial
-            color="#7dd3fc"
-            emissive="#38bdf8"
-            emissiveIntensity={2.5}
+        <>
+          <mesh ref={flameRef} position={[0, 0.805, 0.04]} rotation={[-Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.088, 0.022, 8, 16]} />
+            <meshStandardMaterial
+              color="#fdba74"
+              emissive="#f97316"
+              emissiveIntensity={3.6}
+            />
+          </mesh>
+          <pointLight
+            position={[0, 1.0, 0.04]}
+            color="#f97316"
+            intensity={8}
+            distance={6}
+            decay={2}
           />
-        </mesh>
+        </>
       )}
       <mesh position={[0, 0.88, 0.04]}>
         <cylinderGeometry args={[0.145, 0.13, 0.16, 18]} />
@@ -617,9 +634,24 @@ function TileStove({
       </mesh>
       <mesh position={[0, 0.946, 0.04]}>
         <cylinderGeometry args={[0.13, 0.13, 0.02, 16]} />
-        <meshStandardMaterial color="#c47a2c" roughness={0.22} />
+        <meshStandardMaterial
+          color="#c47a2c"
+          emissive={chickenReady ? "#f59e0b" : "#000000"}
+          emissiveIntensity={chickenReady ? 1.2 : 0}
+          roughness={0.22}
+        />
       </mesh>
-      {isCooking && (
+      {chickenReady && (
+        <mesh ref={readyOrbRef} position={[0, 1.24, 0.04]}>
+          <octahedronGeometry args={[0.11, 0]} />
+          <meshStandardMaterial
+            color="#fef08a"
+            emissive="#f59e0b"
+            emissiveIntensity={2.8}
+          />
+        </mesh>
+      )}
+      {(isCooking || chickenReady) && (
         <group position={[0, 0.98, 0.04]}>
           {STEAM_OFFSETS.map((_, i) => (
             <mesh
@@ -826,6 +858,9 @@ export default function BlueprintBoat({
   blueprint: BoatBlueprint;
 }) {
   const isCooking = useBoatStore((state) => state.isCooking);
+  const cookingStartedAt = useBoatStore((state) => state.cookingStartedAt);
+  const chickenReady = useBoatStore((state) => state.chickenReady);
+  const isActivelyCooking = isCooking || cookingStartedAt !== null;
   const lightOn = useBoatStore((state) => state.props.lantern);
   const isDraggingWindow = useBuilderToolStore((state) => state.isDraggingWindow);
   const setDraggingWindow = useBuilderToolStore((state) => state.setDraggingWindow);
@@ -972,7 +1007,11 @@ export default function BlueprintBoat({
           )}
           {tile.prop === "bed" && <TileBed position={[cx, cy, cz]} />}
           {tile.prop === "stove" && (
-            <TileStove position={[cx, cy, cz]} isCooking={isCooking} />
+            <TileStove
+              position={[cx, cy, cz]}
+              isCooking={isActivelyCooking}
+              chickenReady={chickenReady}
+            />
           )}
           {tile.prop === "ladder" && <TileLadder position={[cx, cy, cz]} />}
           {tile.prop === "stairs" && <TileStairs position={[cx, cy, cz]} />}

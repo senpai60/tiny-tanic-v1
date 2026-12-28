@@ -26,10 +26,54 @@ function CameraRig() {
   const isDraggingWindow = useBuilderToolStore((state) => state.isDraggingWindow);
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const swayRef = useRef(0);
-  const { camera } = useThree();
+  const { camera, gl } = useThree();
   const desiredPos = useMemo(() => new THREE.Vector3(), []);
   const desiredLook = useMemo(() => new THREE.Vector3(), []);
   const lookTarget = useMemo(() => new THREE.Vector3(0, 1.35, -0.3), []);
+
+  // Smooth click/touch drag-to-orbit camera around the player in HUB_FOREST on-foot mode
+  useEffect(() => {
+    const dom = gl.domElement;
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    const onDown = (e: PointerEvent) => {
+      const store = useBoatStore.getState();
+      if (store.gamePhase !== "HUB_FOREST" || store.hubMode !== "ROAMING") return;
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      hubPlayerState.camYaw -= dx * 0.0065;
+      hubPlayerState.camPitch = Math.max(
+        0.22,
+        Math.min(0.95, hubPlayerState.camPitch + dy * 0.005)
+      );
+    };
+
+    const onUp = () => {
+      dragging = false;
+    };
+
+    dom.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      dom.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [gl]);
 
   useEffect(() => {
     if (gamePhase !== "HUB_FOREST" && !isDriving && controlsRef.current) {
@@ -49,7 +93,7 @@ function CameraRig() {
 
     if (store.gamePhase === "HUB_FOREST") {
       const inCar = store.hubMode !== "ROAMING";
-      const t = 1 - Math.exp(-5.5 * dt);
+      const t = 1 - Math.exp(-7.5 * dt);
 
       if (inCar) {
         const sinY = Math.sin(carPhysics.rotY);
@@ -65,14 +109,19 @@ function CameraRig() {
           carPhysics.z - cosY * 3.5
         );
       } else {
-        const sinY = Math.sin(hubPlayerState.rotY);
-        const cosY = Math.cos(hubPlayerState.rotY);
+        // Stable camera-relative third-person orbit decoupled from player.rotY
+        // (prevents camera swinging & inverted A/D controls!)
+        const dist = 8.2;
+        const horiz = Math.cos(hubPlayerState.camPitch) * dist;
+        const height = 1.3 + Math.sin(hubPlayerState.camPitch) * dist;
+        const sinY = Math.sin(hubPlayerState.camYaw);
+        const cosY = Math.cos(hubPlayerState.camYaw);
         desiredPos.set(
-          hubPlayerState.x + sinY * 6.8,
-          4.2,
-          hubPlayerState.z + cosY * 6.8
+          hubPlayerState.x + sinY * horiz,
+          height,
+          hubPlayerState.z + cosY * horiz
         );
-        desiredLook.set(hubPlayerState.x, 1.25, hubPlayerState.z);
+        desiredLook.set(hubPlayerState.x, 1.3, hubPlayerState.z);
       }
 
       camera.position.lerp(desiredPos, t);

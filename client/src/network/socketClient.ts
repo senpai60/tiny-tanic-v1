@@ -1,7 +1,14 @@
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
 import { boatPhysics, playerState, resetBoatInput } from "../store/boatInput";
-import { remoteCarRef } from "../store/hubState";
+import {
+  carPhysics,
+  hubPlayerState,
+  remoteCarRef,
+  resetHubCarTo,
+  resetHubPlayerTo,
+} from "../store/hubState";
+import { LANDMARKS } from "../config/forestConfig";
 import {
   chatBubblesRef,
   clearMultiplayerRefs,
@@ -43,16 +50,40 @@ interface RoomSnapshotResponse {
 function applyRoomBoatState(boatState: RoomBoatState): void {
   const mp = useMultiplayerStore.getState();
   const boat = useBoatStore.getState();
+  const prevPhase = boat.gamePhase;
+  const nextPhase = boatState.gamePhase ?? boat.gamePhase;
+
+  if (nextPhase !== prevPhase) {
+    resetBoatInput();
+  }
 
   mp.setDriverId(boatState.driverId);
 
   boat.applyRemoteState({
-    gamePhase: boatState.gamePhase ?? boat.gamePhase,
+    gamePhase: nextPhase,
     selectedRoute: boatState.selectedRoute ?? boat.selectedRoute,
     boatReadyAtDock:
       typeof boatState.boatReadyAtDock === "boolean"
         ? boatState.boatReadyAtDock
         : boat.boatReadyAtDock,
+    inventory: Array.isArray(boatState.inventory)
+      ? boatState.inventory
+      : boat.inventory,
+    collectedDropIds: Array.isArray(boatState.collectedDropIds)
+      ? boatState.collectedDropIds
+      : boat.collectedDropIds,
+    isAnchored:
+      typeof boatState.isAnchored === "boolean"
+        ? boatState.isAnchored
+        : boat.isAnchored,
+    cookingStartedAt:
+      boatState.cookingStartedAt !== undefined
+        ? boatState.cookingStartedAt
+        : boat.cookingStartedAt,
+    chickenReady:
+      typeof boatState.chickenReady === "boolean"
+        ? boatState.chickenReady
+        : boat.chickenReady,
     boatBlueprint: boatState.boatBlueprint ?? boat.boatBlueprint,
     woodColor: boatState.woodColor,
     boatName: boatState.boatName,
@@ -158,11 +189,14 @@ function ensureSocket(): Socket {
       const mp = useMultiplayerStore.getState();
       mp.setCarState(carState);
       const boat = useBoatStore.getState();
+      const wasInCar = boat.hubMode !== "ROAMING";
       if (carState.driverId === mp.selfId) {
         boat.setField("hubMode", "CAR_DRIVER");
       } else if (carState.passengerId === mp.selfId) {
         boat.setField("hubMode", "CAR_PASSENGER");
-      } else if (boat.hubMode !== "ROAMING") {
+      } else if (wasInCar) {
+        hubPlayerState.camYaw = carPhysics.rotY;
+        hubPlayerState.rotY = carPhysics.rotY;
         boat.setField("hubMode", "ROAMING");
       }
     });
@@ -175,7 +209,45 @@ function ensureSocket(): Socket {
       remoteCarRef.rotY = payload.rotY;
       remoteCarRef.speed = payload.speed;
       remoteCarRef.steerAngle = payload.steerAngle;
+      if (!mp.carState.driverId) {
+        resetHubCarTo(payload.x, payload.z, payload.rotY);
+      }
     });
+
+    socket.on(
+      "hub:spawn",
+      (payload: {
+        carTransform?: CarTransformPayload;
+        spawns?: Record<string, { x: number; z: number; rotY: number; camYaw?: number }>;
+      }) => {
+        const mp = useMultiplayerStore.getState();
+        resetBoatInput();
+        if (payload.carTransform) {
+          resetHubCarTo(
+            payload.carTransform.x,
+            payload.carTransform.z,
+            payload.carTransform.rotY
+          );
+        }
+        const mine = mp.selfId ? payload.spawns?.[mp.selfId] : undefined;
+        if (mine) {
+          resetHubPlayerTo(mine.x, mine.z, mine.rotY, mine.camYaw ?? mine.rotY);
+        }
+        if (payload.spawns) {
+          for (const [id, sp] of Object.entries(payload.spawns)) {
+            if (id === mp.selfId) continue;
+            remotePlayersRef.set(id, {
+              localX: sp.x,
+              localY: 0,
+              localZ: sp.z,
+              floorLevel: 0,
+              rotY: sp.rotY,
+              state: "ROAMING",
+            });
+          }
+        }
+      }
+    );
 
     socket.on("chat:message", (message: ChatMessage) => {
       useMultiplayerStore.getState().addMessage(message);
@@ -265,11 +337,32 @@ export async function joinRoom(
             mp.setCarState(res.room.carState);
           }
           if (res.room.carTransform) {
-            remoteCarRef.x = res.room.carTransform.x;
-            remoteCarRef.z = res.room.carTransform.z;
-            remoteCarRef.rotY = res.room.carTransform.rotY;
-            remoteCarRef.speed = res.room.carTransform.speed;
-            remoteCarRef.steerAngle = res.room.carTransform.steerAngle;
+            resetHubCarTo(
+              res.room.carTransform.x,
+              res.room.carTransform.z,
+              res.room.carTransform.rotY
+            );
+          }
+
+          // Initialize HUB_FOREST player spawn with a non-overlapping offset
+          const playerIndex = Math.max(
+            0,
+            Object.keys(res.room.players).indexOf(res.selfId)
+          );
+          if (res.room.boatState.boatReadyAtDock) {
+            resetHubPlayerTo(
+              LANDMARKS.boatYard.returnPlayerPos.x,
+              LANDMARKS.boatYard.returnPlayerPos.z + playerIndex * 1.6,
+              0.6,
+              0.6
+            );
+          } else {
+            resetHubPlayerTo(
+              LANDMARKS.dropZone.playerSpawn.x + playerIndex * 1.8,
+              LANDMARKS.dropZone.playerSpawn.z,
+              0,
+              0
+            );
           }
 
           // Initialize boat transform from room snapshot

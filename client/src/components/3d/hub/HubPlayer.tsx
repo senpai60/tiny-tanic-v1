@@ -161,6 +161,8 @@ export default function HubPlayer() {
   const rightArmRef = useRef<THREE.Group>(null);
   const walkPhaseRef = useRef(0);
   const lastEmitRef = useRef(0);
+  const camTurnKeysRef = useRef({ left: false, right: false });
+  const wasInCarRef = useRef(false);
 
   const players = useMultiplayerStore((state) => state.players);
   const selfId = useMultiplayerStore((state) => state.selfId);
@@ -224,6 +226,15 @@ export default function HubPlayer() {
         return;
       }
 
+      if (e.code === "KeyQ" || e.key === "q" || e.key === "Q") {
+        camTurnKeysRef.current.left = true;
+        return;
+      }
+      if (e.code === "KeyE" || e.key === "e" || e.key === "E") {
+        camTurnKeysRef.current.right = true;
+        return;
+      }
+
       const action = mapKey(e);
       if (!action) return;
       e.preventDefault();
@@ -231,12 +242,24 @@ export default function HubPlayer() {
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "KeyQ" || e.key === "q" || e.key === "Q") {
+        camTurnKeysRef.current.left = false;
+        return;
+      }
+      if (e.code === "KeyE" || e.key === "e" || e.key === "E") {
+        camTurnKeysRef.current.right = false;
+        return;
+      }
       const action = mapKey(e);
       if (!action) return;
       boatInput.keyboard[action] = false;
     };
 
-    const handleBlur = () => resetBoatInput();
+    const handleBlur = () => {
+      resetBoatInput();
+      camTurnKeysRef.current.left = false;
+      camTurnKeysRef.current.right = false;
+    };
 
     window.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("keyup", handleKeyUp, true);
@@ -253,12 +276,37 @@ export default function HubPlayer() {
     const store = useBoatStore.getState();
     const mp = useMultiplayerStore.getState();
     const inCar = store.hubMode !== "ROAMING";
+    if (wasInCarRef.current && !inCar) {
+      // Align on-foot camera yaw with the car heading the instant you step out
+      hubPlayerState.camYaw = carPhysics.rotY;
+      hubPlayerState.rotY = carPhysics.rotY;
+    }
+    wasInCarRef.current = inCar;
 
     if (rootRef.current) rootRef.current.visible = !inCar;
 
     if (!inCar) {
-      let moveX = getSteerInput();
-      let moveZ = -getThrottleInput();
+      // Optional smooth Q / E camera orbit keys
+      const camTurn =
+        (camTurnKeysRef.current.left ? 1 : 0) -
+        (camTurnKeysRef.current.right ? 1 : 0);
+      if (camTurn !== 0) {
+        hubPlayerState.camYaw += camTurn * 2.1 * dt;
+      }
+
+      // Camera-relative movement:
+      // W always walks away from camera, S toward camera, A screen-left, D screen-right
+      const inputRight = getSteerInput();
+      const inputForward = getThrottleInput();
+      const sinC = Math.sin(hubPlayerState.camYaw);
+      const cosC = Math.cos(hubPlayerState.camYaw);
+      const fwdX = -sinC;
+      const fwdZ = -cosC;
+      const rightX = cosC;
+      const rightZ = -sinC;
+
+      let moveX = fwdX * inputForward + rightX * inputRight;
+      let moveZ = fwdZ * inputForward + rightZ * inputRight;
       const mag = Math.hypot(moveX, moveZ);
       if (mag > 0) {
         moveX /= mag;
@@ -268,7 +316,7 @@ export default function HubPlayer() {
         hubPlayerState.rotY = dampAngle(
           hubPlayerState.rotY,
           Math.atan2(-moveX, -moveZ),
-          10,
+          12,
           dt
         );
         hubPlayerState.isMoving = true;
@@ -305,15 +353,27 @@ export default function HubPlayer() {
         }
       }
 
-      // Keep outside Boat Yard cabin solid walls
+      // Keep outside Boat Yard cabin solid walls (push out along nearest edge)
       const pad = 0.4;
+      const minBX = BOAT_YARD_CABIN_BOX.minX - pad;
+      const maxBX = BOAT_YARD_CABIN_BOX.maxX + pad;
+      const minBZ = BOAT_YARD_CABIN_BOX.minZ - pad;
+      const maxBZ = BOAT_YARD_CABIN_BOX.maxZ + pad;
       if (
-        hubPlayerState.x > BOAT_YARD_CABIN_BOX.minX - pad &&
-        hubPlayerState.x < BOAT_YARD_CABIN_BOX.maxX + pad &&
-        hubPlayerState.z > BOAT_YARD_CABIN_BOX.minZ - pad &&
-        hubPlayerState.z < BOAT_YARD_CABIN_BOX.maxZ + pad
+        hubPlayerState.x > minBX &&
+        hubPlayerState.x < maxBX &&
+        hubPlayerState.z > minBZ &&
+        hubPlayerState.z < maxBZ
       ) {
-        hubPlayerState.x = BOAT_YARD_CABIN_BOX.minX - pad;
+        const dLeft = Math.abs(hubPlayerState.x - minBX);
+        const dRight = Math.abs(maxBX - hubPlayerState.x);
+        const dNorth = Math.abs(hubPlayerState.z - minBZ);
+        const dSouth = Math.abs(maxBZ - hubPlayerState.z);
+        const nearest = Math.min(dLeft, dRight, dNorth, dSouth);
+        if (nearest === dLeft) hubPlayerState.x = minBX;
+        else if (nearest === dRight) hubPlayerState.x = maxBX;
+        else if (nearest === dNorth) hubPlayerState.z = minBZ;
+        else hubPlayerState.z = maxBZ;
       }
 
       const groundY =

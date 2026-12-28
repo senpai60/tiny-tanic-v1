@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { Sky, Stars } from "@react-three/drei";
-import { CHUNKS_CONFIG } from "../../config/chunksConfig";
+import { getChunksForRoute } from "../../config/chunksConfig";
 import type {
+  BuoyConfig,
   ChunkDock,
   ChunkRock,
   ChunkTree,
   ChunkWaterfall,
   RiverChunkConfig,
+  SupplyDropConfig,
 } from "../../config/chunksConfig";
 import { boatPhysics } from "../../store/boatInput";
 import { useBoatStore } from "../../store/useBoatStore";
@@ -334,7 +336,157 @@ function CoveWaterfall({ waterfall }: { waterfall: ChunkWaterfall }) {
   );
 }
 
-function RiverChunk({ chunk }: { chunk: RiverChunkConfig }) {
+const FIREFLY_SEEDS = Array.from({ length: 18 }, (_, i) => ({
+  x: Math.sin(i * 4.13) * 10.5,
+  y: 1.1 + ((i * 0.73) % 3.2),
+  z: -((i * 3.17) % 50),
+  phase: i * 1.1,
+  speed: 0.7 + (i % 4) * 0.25,
+}));
+
+function SupplyDropCrate({ drop }: { drop: SupplyDropConfig }) {
+  const crateRef = useRef<THREE.Group>(null);
+  const beamRef = useRef<THREE.Mesh>(null);
+
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    if (crateRef.current) {
+      crateRef.current.position.y = drop.position[1] + Math.sin(t * 2.2) * 0.1;
+      crateRef.current.rotation.y = t * 0.65;
+    }
+    if (beamRef.current) {
+      const mat = beamRef.current.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.22 + Math.sin(t * 3.1) * 0.08;
+    }
+  });
+
+  return (
+    <group position={[drop.position[0], 0, drop.position[2]]}>
+      <group ref={crateRef} position={[0, drop.position[1], 0]}>
+        <mesh>
+          <boxGeometry args={[1.05, 0.72, 1.05]} />
+          <meshStandardMaterial color="#8d5b34" roughness={0.8} flatShading />
+        </mesh>
+        <mesh>
+          <boxGeometry args={[1.09, 0.14, 1.09]} />
+          <meshStandardMaterial
+            color={drop.beaconColor}
+            emissive={drop.beaconColor}
+            emissiveIntensity={0.85}
+          />
+        </mesh>
+      </group>
+      {/* Floating water ring around crate */}
+      <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.75, 1.08, 24]} />
+        <meshBasicMaterial
+          color={drop.beaconColor}
+          transparent
+          opacity={0.55}
+          depthWrite={false}
+        />
+      </mesh>
+      {/* Tall soft glowing vertical beacon beam */}
+      <mesh ref={beamRef} position={[0, 9, 0]}>
+        <cylinderGeometry args={[0.16, 0.62, 18, 12, 1, true]} />
+        <meshBasicMaterial
+          color={drop.beaconColor}
+          transparent
+          opacity={0.24}
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      <pointLight
+        position={[0, 1.6, 0]}
+        color={drop.beaconColor}
+        intensity={10}
+        distance={14}
+        decay={2}
+      />
+    </group>
+  );
+}
+
+function ChannelBuoy({ buoy }: { buoy: BuoyConfig }) {
+  const ref = useRef<THREE.Group>(null);
+  useFrame((state) => {
+    if (!ref.current) return;
+    ref.current.position.y =
+      Math.sin(state.clock.elapsedTime * 2.1 + buoy.position[1] * 0.2) * 0.08;
+  });
+  return (
+    <group ref={ref} position={[buoy.position[0], 0, buoy.position[1]]}>
+      <mesh position={[0, 0.16, 0]}>
+        <cylinderGeometry args={[0.24, 0.36, 0.42, 8]} />
+        <meshStandardMaterial color="#334155" roughness={0.65} flatShading />
+      </mesh>
+      <mesh position={[0, 0.56, 0]}>
+        <cylinderGeometry args={[0.04, 0.06, 0.5, 6]} />
+        <meshStandardMaterial color="#1e293b" roughness={0.7} />
+      </mesh>
+      <mesh position={[0, 0.88, 0]}>
+        <sphereGeometry args={[0.17, 10, 10]} />
+        <meshStandardMaterial
+          color={buoy.color}
+          emissive={buoy.color}
+          emissiveIntensity={2.6}
+        />
+      </mesh>
+      <pointLight
+        position={[0, 0.9, 0]}
+        color={buoy.color}
+        intensity={6}
+        distance={9}
+        decay={2}
+      />
+    </group>
+  );
+}
+
+function Fireflies({ zStart }: { zStart: number }) {
+  const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    for (let i = 0; i < FIREFLY_SEEDS.length; i++) {
+      const m = meshRefs.current[i];
+      const f = FIREFLY_SEEDS[i];
+      if (!m) continue;
+      m.position.set(
+        f.x + Math.sin(t * f.speed + f.phase) * 0.9,
+        f.y + Math.cos(t * f.speed * 0.8 + f.phase) * 0.45,
+        zStart + f.z + Math.sin(t * 0.4 + f.phase) * 1.1
+      );
+      const pulse = 0.7 + Math.sin(t * 3.2 + f.phase) * 0.4;
+      m.scale.setScalar(pulse);
+    }
+  });
+  return (
+    <group>
+      {FIREFLY_SEEDS.map((_, i) => (
+        <mesh
+          key={i}
+          ref={(el) => {
+            meshRefs.current[i] = el;
+          }}
+        >
+          <sphereGeometry args={[0.08, 6, 6]} />
+          <meshBasicMaterial color="#fef08a" />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function RiverChunk({
+  chunk,
+  collectedDropIds,
+}: {
+  chunk: RiverChunkConfig;
+  collectedDropIds: string[];
+}) {
+  const showDrop =
+    chunk.supplyDrop && !collectedDropIds.includes(chunk.supplyDrop.id);
   return (
     <group>
       {chunk.rocks.map((rock: ChunkRock) => (
@@ -358,27 +510,40 @@ function RiverChunk({ chunk }: { chunk: RiverChunkConfig }) {
       ))}
       {chunk.dock && <WoodenDock dock={chunk.dock} />}
       {chunk.waterfall && <CoveWaterfall waterfall={chunk.waterfall} />}
+      {chunk.twinWaterfalls?.map((wf, idx) => (
+        <CoveWaterfall key={`${chunk.id}-twf-${idx}`} waterfall={wf} />
+      ))}
+      {chunk.buoys?.map((buoy) => (
+        <ChannelBuoy key={buoy.id} buoy={buoy} />
+      ))}
+      {chunk.hasFireflies && <Fireflies zStart={chunk.zStart} />}
+      {showDrop && chunk.supplyDrop && (
+        <SupplyDropCrate drop={chunk.supplyDrop} />
+      )}
     </group>
   );
 }
 
 /**
- * Streams ONLY currentChunk and nextChunk from JSON-serializable CHUNKS_CONFIG.
+ * Streams ONLY currentChunk and nextChunk from the active route config.
  * Distant chunks behind are unmounted to keep mobile performance smooth.
  * World wrapper shifts by (-worldX, 0, -worldZ) so co-op players stay drift-free.
  */
 function ChunkStreamer() {
+  const selectedRoute = useBoatStore((state) => state.selectedRoute);
   const currentChunkIndex = useBoatStore((state) => state.currentChunkIndex);
+  const collectedDropIds = useBoatStore((state) => state.collectedDropIds);
   const worldGroupRef = useRef<THREE.Group>(null);
 
   const activeChunks = useMemo(() => {
+    const chunks = getChunksForRoute(selectedRoute);
     const list: RiverChunkConfig[] = [];
-    const current = CHUNKS_CONFIG[currentChunkIndex];
-    const next = CHUNKS_CONFIG[currentChunkIndex + 1];
+    const current = chunks[currentChunkIndex];
+    const next = chunks[currentChunkIndex + 1];
     if (current) list.push(current);
     if (next) list.push(next);
     return list;
-  }, [currentChunkIndex]);
+  }, [selectedRoute, currentChunkIndex]);
 
   useFrame(() => {
     if (!worldGroupRef.current) return;
@@ -389,7 +554,11 @@ function ChunkStreamer() {
   return (
     <group ref={worldGroupRef}>
       {activeChunks.map((chunk) => (
-        <RiverChunk key={chunk.id} chunk={chunk} />
+        <RiverChunk
+          key={chunk.id}
+          chunk={chunk}
+          collectedDropIds={collectedDropIds}
+        />
       ))}
     </group>
   );

@@ -2,16 +2,18 @@ import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Float } from "@react-three/drei";
 import * as THREE from "three";
-import {
-  findClimbableTiles,
-  findHelmTile,
-  FLOOR_Y,
-} from "../../config/boatBlueprint";
-import { CHUNKS_CONFIG } from "../../config/chunksConfig";
+import { FLOOR_Y } from "../../config/boatBlueprint";
+import { getChunksForRoute } from "../../config/chunksConfig";
 import {
   emitBoatTransform,
   emitStatePatch,
 } from "../../network/socketClient";
+import {
+  COOK_DURATION_MS,
+  executeVoyageInteract,
+  showActivityToast,
+  toggleAnchor,
+} from "../../store/boatActions";
 import {
   boatInput,
   boatPhysics,
@@ -106,46 +108,17 @@ export default function Boat() {
       const store = useBoatStore.getState();
       if (store.gamePhase === "BOAT_BUILDER") return;
 
-      // [F] key: Leave Helm -> Climb Ladder/Stairs -> Take Helm
+      // [F] key: shared contextual voyage interaction handler (always leaves helm when driving)
       if (!e.repeat && (e.code === "KeyF" || e.key === "f" || e.key === "F")) {
-        const mp = useMultiplayerStore.getState();
-        const lockedByOther =
-          mp.driverId !== null && mp.driverId !== mp.selfId;
+        e.preventDefault();
+        executeVoyageInteract();
+        return;
+      }
 
-        if (store.playerMode === "DRIVING") {
-          e.preventDefault();
-          resetBoatInput();
-          store.setPlayerMode("ROAMING");
-          if (mp.status === "connected") {
-            emitStatePatch({ driverId: null });
-          }
-        } else if (playerState.nearLadder || store.nearLadder) {
-          e.preventDefault();
-          const climbables = findClimbableTiles(store.boatBlueprint);
-          const cur = playerState.floorLevel;
-          const hasUp = climbables.some(
-            (c) =>
-              c.coord.y === cur &&
-              cur < 2 &&
-              Math.hypot(playerState.x - c.localX, playerState.z - c.localZ) <= 1.25
-          );
-          const nextFloor: 0 | 1 | 2 = hasUp
-            ? ((cur + 1) as 0 | 1 | 2)
-            : ((Math.max(0, cur - 1)) as 0 | 1 | 2);
-          playerState.floorLevel = nextFloor;
-          store.setField("playerFloor", nextFloor);
-        } else if (
-          (playerState.nearHelm || store.nearHelm) &&
-          !lockedByOther &&
-          findHelmTile(store.boatBlueprint) !== null
-        ) {
-          e.preventDefault();
-          resetBoatInput();
-          store.setPlayerMode("DRIVING");
-          if (mp.status === "connected" && mp.selfId) {
-            emitStatePatch({ driverId: mp.selfId });
-          }
-        }
+      // [G] key: anchor / raise anchor at dock zones while driving
+      if (!e.repeat && (e.code === "KeyG" || e.key === "g" || e.key === "G")) {
+        e.preventDefault();
+        toggleAnchor();
         return;
       }
 
@@ -239,88 +212,105 @@ export default function Boat() {
         }
       }
 
-      const activeChunk =
-        CHUNKS_CONFIG[store.currentChunkIndex] ?? CHUNKS_CONFIG[0];
-      const isLastChunk = store.currentChunkIndex >= CHUNKS_CONFIG.length - 1;
+      const routeChunks = getChunksForRoute(store.selectedRoute);
+      const safeIdx = Math.min(store.currentChunkIndex, routeChunks.length - 1);
+      const activeChunk = routeChunks[safeIdx] ?? routeChunks[0];
+      const nextChunk = routeChunks[safeIdx + 1];
+      const isLastChunk = safeIdx >= routeChunks.length - 1;
       const autoTurn = autoTurnRef.current;
 
-      if (isDriving && !autoTurn.active) {
-        let toast: string | null = null;
-        let targetYaw = 0;
-
-        if (boatPhysics.worldX < -activeChunk.riverHalfWidth) {
-          targetYaw = -Math.PI * 0.24;
-          toast = "Strong river current! Turning back...";
-        } else if (boatPhysics.worldX > activeChunk.riverHalfWidth) {
-          targetYaw = Math.PI * 0.24;
-          toast = "Strong river current! Turning back...";
-        } else if (boatPhysics.worldZ > activeChunk.zStart + 4) {
-          targetYaw = 0;
-          toast = "Strong river current! Turning back...";
-        } else if (isLastChunk && boatPhysics.worldZ < activeChunk.zEnd + 18) {
-          targetYaw = Math.PI;
-          toast = "Waterfall cove ahead! Turning around...";
-        }
-
-        if (toast) {
-          autoTurn.active = true;
-          autoTurn.timer = 0;
-          autoTurn.targetYaw = targetYaw;
-          store.setField("autoTurningToast", toast);
-        }
-      }
-
-      if (isDriving && autoTurn.active) {
-        autoTurn.timer += dt;
-        boatPhysics.yaw = dampAngle(boatPhysics.yaw, autoTurn.targetYaw, 3.6, dt);
-        boatPhysics.speed = damp(boatPhysics.speed, AUTO_TURN_SPEED, 3.0, dt);
-        boatPhysics.angularVel = 0;
-        const yawErr = Math.sin(autoTurn.targetYaw - boatPhysics.yaw);
-        boatPhysics.rudderAngle = damp(boatPhysics.rudderAngle, -yawErr * 0.42, 6, dt);
-
-        if (autoTurn.timer >= AUTO_TURN_DURATION) {
+      if (store.isAnchored) {
+        // Anchored: smoothly stop boat & lock movement
+        if (autoTurn.active) {
           autoTurn.active = false;
           autoTurn.timer = 0;
-          store.setField("autoTurningToast", null);
+          if (store.autoTurningToast !== null) {
+            store.setField("autoTurningToast", null);
+          }
         }
+        boatPhysics.speed = damp(boatPhysics.speed, 0, 4.5, dt);
+        if (boatPhysics.speed < 0.02) boatPhysics.speed = 0;
+        boatPhysics.angularVel = damp(boatPhysics.angularVel, 0, 5, dt);
+        boatPhysics.rudderAngle = damp(boatPhysics.rudderAngle, 0, 6, dt);
       } else {
-        const steer = isDriving ? getSteerInput() : 0;
-        const throttle = isDriving ? getThrottleInput() : 0;
+        if (isDriving && !autoTurn.active) {
+          let toast: string | null = null;
+          let targetYaw = 0;
 
-        if (throttle > 0) {
-          boatPhysics.speed += ACCELERATION * dt;
-        } else if (throttle < 0) {
-          boatPhysics.speed = Math.max(0, boatPhysics.speed - BRAKE_DECEL * dt);
-        } else {
-          boatPhysics.speed = damp(boatPhysics.speed, 0, WATER_DRAG, dt);
-          if (boatPhysics.speed < 0.01) boatPhysics.speed = 0;
+          if (boatPhysics.worldX < -activeChunk.riverHalfWidth) {
+            targetYaw = -Math.PI * 0.24;
+            toast = "Strong river current! Turning back...";
+          } else if (boatPhysics.worldX > activeChunk.riverHalfWidth) {
+            targetYaw = Math.PI * 0.24;
+            toast = "Strong river current! Turning back...";
+          } else if (boatPhysics.worldZ > activeChunk.zStart + 4) {
+            targetYaw = 0;
+            toast = "Strong river current! Turning back...";
+          } else if (isLastChunk && boatPhysics.worldZ < activeChunk.zEnd + 18) {
+            targetYaw = Math.PI;
+            toast = "Waterfall cove ahead! Turning around...";
+          }
+
+          if (toast) {
+            autoTurn.active = true;
+            autoTurn.timer = 0;
+            autoTurn.targetYaw = targetYaw;
+            store.setField("autoTurningToast", toast);
+          }
         }
-        boatPhysics.speed = Math.max(
-          0,
-          Math.min(MAX_FORWARD_SPEED, boatPhysics.speed)
-        );
 
-        const turnAuthority =
-          boatPhysics.speed < 0.15
-            ? 0
-            : Math.min(1, (boatPhysics.speed - 0.15) / 2.2);
-        const targetAngularVel = -steer * MAX_TURN_RATE * turnAuthority;
-        boatPhysics.angularVel = damp(
-          boatPhysics.angularVel,
-          targetAngularVel,
-          steer !== 0 && turnAuthority > 0 ? 4.2 : 3.2,
-          dt
-        );
-        if (
-          Math.abs(boatPhysics.angularVel) < 0.002 &&
-          (steer === 0 || turnAuthority === 0)
-        ) {
+        if (isDriving && autoTurn.active) {
+          autoTurn.timer += dt;
+          boatPhysics.yaw = dampAngle(boatPhysics.yaw, autoTurn.targetYaw, 3.6, dt);
+          boatPhysics.speed = damp(boatPhysics.speed, AUTO_TURN_SPEED, 3.0, dt);
           boatPhysics.angularVel = 0;
-        }
-        boatPhysics.yaw += boatPhysics.angularVel * dt;
+          const yawErr = Math.sin(autoTurn.targetYaw - boatPhysics.yaw);
+          boatPhysics.rudderAngle = damp(boatPhysics.rudderAngle, -yawErr * 0.42, 6, dt);
 
-        const targetRudder = steer * 0.42;
-        boatPhysics.rudderAngle = damp(boatPhysics.rudderAngle, targetRudder, 7, dt);
+          if (autoTurn.timer >= AUTO_TURN_DURATION) {
+            autoTurn.active = false;
+            autoTurn.timer = 0;
+            store.setField("autoTurningToast", null);
+          }
+        } else {
+          const steer = isDriving ? getSteerInput() : 0;
+          const throttle = isDriving ? getThrottleInput() : 0;
+
+          if (throttle > 0) {
+            boatPhysics.speed += ACCELERATION * dt;
+          } else if (throttle < 0) {
+            boatPhysics.speed = Math.max(0, boatPhysics.speed - BRAKE_DECEL * dt);
+          } else {
+            boatPhysics.speed = damp(boatPhysics.speed, 0, WATER_DRAG, dt);
+            if (boatPhysics.speed < 0.01) boatPhysics.speed = 0;
+          }
+          boatPhysics.speed = Math.max(
+            0,
+            Math.min(MAX_FORWARD_SPEED, boatPhysics.speed)
+          );
+
+          const turnAuthority =
+            boatPhysics.speed < 0.15
+              ? 0
+              : Math.min(1, (boatPhysics.speed - 0.15) / 2.2);
+          const targetAngularVel = -steer * MAX_TURN_RATE * turnAuthority;
+          boatPhysics.angularVel = damp(
+            boatPhysics.angularVel,
+            targetAngularVel,
+            steer !== 0 && turnAuthority > 0 ? 4.2 : 3.2,
+            dt
+          );
+          if (
+            Math.abs(boatPhysics.angularVel) < 0.002 &&
+            (steer === 0 || turnAuthority === 0)
+          ) {
+            boatPhysics.angularVel = 0;
+          }
+          boatPhysics.yaw += boatPhysics.angularVel * dt;
+
+          const targetRudder = steer * 0.42;
+          boatPhysics.rudderAngle = damp(boatPhysics.rudderAngle, targetRudder, 7, dt);
+        }
       }
 
       const speedNorm = boatPhysics.speed / MAX_FORWARD_SPEED;
@@ -331,14 +321,55 @@ export default function Boat() {
       boatPhysics.worldZ += boatPhysics.vz * dt;
 
       if (
-        store.currentChunkIndex < CHUNKS_CONFIG.length - 1 &&
+        safeIdx < routeChunks.length - 1 &&
         boatPhysics.worldZ <= activeChunk.zEnd
       ) {
-        const nextIdx = store.currentChunkIndex + 1;
+        const nextIdx = safeIdx + 1;
         store.setField("currentChunkIndex", nextIdx);
         if (mp.status === "connected" && mp.driverId === mp.selfId) {
           emitStatePatch({ currentChunkIndex: nextIdx });
         }
+      }
+
+      // Supply drop proximity check across current & next chunk (~6.5 unit radius)
+      let foundDrop: { id: string; itemId: typeof store.inventory[number]; label: string } | null = null;
+      for (const ch of [activeChunk, nextChunk]) {
+        if (!ch?.supplyDrop) continue;
+        if (store.collectedDropIds.includes(ch.supplyDrop.id)) continue;
+        const d = Math.hypot(
+          boatPhysics.worldX - ch.supplyDrop.position[0],
+          boatPhysics.worldZ - ch.supplyDrop.position[2]
+        );
+        if (d <= 6.5) {
+          foundDrop = {
+            id: ch.supplyDrop.id,
+            itemId: ch.supplyDrop.itemId,
+            label: ch.supplyDrop.label,
+          };
+          break;
+        }
+      }
+      if ((foundDrop?.id ?? null) !== (store.nearDrop?.id ?? null)) {
+        store.setField("nearDrop", foundDrop);
+      }
+
+      // Dock zone proximity check (only while driving)
+      let foundDockZone: string | null = null;
+      if (isDriving) {
+        for (const ch of [activeChunk, nextChunk]) {
+          if (!ch?.dockZone) continue;
+          const d = Math.hypot(
+            boatPhysics.worldX - ch.dockZone.center[0],
+            boatPhysics.worldZ - ch.dockZone.center[1]
+          );
+          if (d <= ch.dockZone.radius) {
+            foundDockZone = ch.dockZone.name;
+            break;
+          }
+        }
+      }
+      if (foundDockZone !== store.nearDockZone) {
+        store.setField("nearDockZone", foundDockZone);
       }
 
       remoteBoatRef.x = boatPhysics.worldX;
@@ -364,6 +395,56 @@ export default function Boat() {
             speed: boatPhysics.speed,
           });
         }
+      }
+    }
+
+    // Complete 12-second synced Night Trip Chicken cooking timer (also runs while remote drives)
+    if (
+      !isBuilder &&
+      store.cookingStartedAt !== null &&
+      Date.now() - store.cookingStartedAt >= COOK_DURATION_MS
+    ) {
+      store.setField("cookingStartedAt", null);
+      store.setField("chickenReady", true);
+      store.setField("isCooking", false);
+      if (mp.status === "connected" && (!remoteDriverActive || mp.driverId === mp.selfId)) {
+        emitStatePatch({
+          cookingStartedAt: null,
+          chickenReady: true,
+          isCooking: false,
+        });
+      }
+      showActivityToast("Chicken Ready! Press [F] to Eat 🍗", 4200);
+    }
+
+    // Also allow remote passenger to detect nearby supply drops during voyage
+    if (!isBuilder && remoteDriverActive) {
+      const routeChunks = getChunksForRoute(store.selectedRoute);
+      const safeIdx = Math.min(store.currentChunkIndex, routeChunks.length - 1);
+      const activeChunk = routeChunks[safeIdx] ?? routeChunks[0];
+      const nextChunk = routeChunks[safeIdx + 1];
+      let foundDrop: { id: string; itemId: typeof store.inventory[number]; label: string } | null = null;
+      for (const ch of [activeChunk, nextChunk]) {
+        if (!ch?.supplyDrop) continue;
+        if (store.collectedDropIds.includes(ch.supplyDrop.id)) continue;
+        const d = Math.hypot(
+          boatPhysics.worldX - ch.supplyDrop.position[0],
+          boatPhysics.worldZ - ch.supplyDrop.position[2]
+        );
+        if (d <= 6.5) {
+          foundDrop = {
+            id: ch.supplyDrop.id,
+            itemId: ch.supplyDrop.itemId,
+            label: ch.supplyDrop.label,
+          };
+          break;
+        }
+      }
+      if ((foundDrop?.id ?? null) !== (store.nearDrop?.id ?? null)) {
+        store.setField("nearDrop", foundDrop);
+      }
+      if (store.nearDockZone !== null) {
+        store.setField("nearDockZone", null);
       }
     }
 

@@ -10,12 +10,13 @@ import type {
   BoatBlueprint,
   BoatWindow,
 } from "../config/boatBlueprint";
+import type { InventoryItemId } from "../config/chunksConfig";
 
 export type WorldMap = "canyon" | "waterfall" | "night_lake";
 export type TimeOfDay = "day" | "sunset" | "night";
 export type RoofStyle = "flat" | "curved";
 export type WindowStyle = "square" | "round";
-export type PlayerMode = "ROAMING" | "DRIVING";
+export type PlayerMode = "ROAMING" | "DRIVING" | "CHILLING";
 export type HubMode = "ROAMING" | "CAR_DRIVER" | "CAR_PASSENGER";
 export type GamePhase = "HUB_FOREST" | "BOAT_BUILDER" | "RIVER_VOYAGE";
 export type SelectedRoute = "pine_canyon" | "moonlight_falls";
@@ -66,14 +67,27 @@ export interface BoatState {
   hubMode: HubMode;
   hubPrompt: HubPrompt;
 
+  // Shared trip inventory & cabin activity state (synced via Socket.io)
+  inventory: InventoryItemId[];
+  collectedDropIds: string[];
+  isAnchored: boolean;
+  cookingStartedAt: number | null;
+  chickenReady: boolean;
+
   // Driving / player mode slow state (60fps lives in boatInput.ts)
   playerMode: PlayerMode;
   isDriving: boolean;
   nearHelm: boolean;
   nearLadder: boolean;
+  nearStove: boolean;
+  nearBed: boolean;
+  nearDrop: { id: string; itemId: InventoryItemId; label: string } | null;
+  nearDockZone: string | null;
   playerFloor: 0 | 1 | 2;
   currentChunkIndex: number;
   autoTurningToast: string | null;
+  activityToast: string | null;
+  emoteBurstAt: number;
 }
 
 export interface BoatActions {
@@ -124,19 +138,31 @@ export const useBoatStore = create<BoatStore>()((set) => ({
     lantern: true,
     bed: true,
   },
-  isCooking: true,
+  isCooking: false,
 
   builderFloor: 0,
   hubMode: "ROAMING",
   hubPrompt: null,
 
+  inventory: [],
+  collectedDropIds: [],
+  isAnchored: false,
+  cookingStartedAt: null,
+  chickenReady: false,
+
   playerMode: "ROAMING",
   isDriving: false,
   nearHelm: false,
   nearLadder: false,
+  nearStove: false,
+  nearBed: false,
+  nearDrop: null,
+  nearDockZone: null,
   playerFloor: 0,
   currentChunkIndex: 0,
   autoTurningToast: null,
+  activityToast: null,
+  emoteBurstAt: 0,
 
   setField: (key, value) =>
     set({ [key]: value } as Pick<BoatState, typeof key>),

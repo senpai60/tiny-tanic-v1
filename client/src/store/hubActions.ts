@@ -24,6 +24,8 @@ export function executeHubInteract(): void {
     const sideOffset = store.hubMode === "CAR_DRIVER" ? -2.2 : 2.2;
     hubPlayerState.x = carPhysics.x + Math.cos(carPhysics.rotY) * sideOffset;
     hubPlayerState.z = carPhysics.z - Math.sin(carPhysics.rotY) * sideOffset;
+    hubPlayerState.rotY = carPhysics.rotY;
+    hubPlayerState.camYaw = carPhysics.rotY;
     requestCarExit();
   } else if (prompt === "OPEN_BUILDER") {
     store.setField("gamePhase", "BOAT_BUILDER");
@@ -49,6 +51,7 @@ export function executeHubInteract(): void {
       store.selectedRoute === "moonlight_falls" ? "night" : "sunset";
     store.setField("timeOfDay", timeOfDay);
     store.setField("currentChunkIndex", 0);
+    store.setField("isAnchored", false);
     store.setPlayerMode("ROAMING");
     store.setField("gamePhase", "RIVER_VOYAGE");
     emitStatePatch({
@@ -56,6 +59,7 @@ export function executeHubInteract(): void {
       driverId: null,
       currentChunkIndex: 0,
       timeOfDay,
+      isAnchored: false,
     });
   }
 }

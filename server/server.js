@@ -42,10 +42,15 @@ const DEFAULT_BOAT_STATE = {
   gamePhase: "HUB_FOREST",
   selectedRoute: "pine_canyon",
   boatReadyAtDock: false,
+  inventory: [],
+  collectedDropIds: [],
+  isAnchored: false,
+  cookingStartedAt: null,
+  chickenReady: false,
   woodColor: "#a0522d",
   boatName: "Tiny Tanic",
   timeOfDay: "sunset",
-  isCooking: true,
+  isCooking: false,
   lightOn: true,
   currentChunkIndex: 0,
   boatBlueprint: DEFAULT_BOAT_BLUEPRINT,
@@ -54,7 +59,14 @@ const DEFAULT_BOAT_STATE = {
 const VALID_TIME_OF_DAY = new Set(["day", "sunset", "night"]);
 const VALID_GAME_PHASES = new Set(["HUB_FOREST", "BOAT_BUILDER", "RIVER_VOYAGE"]);
 const VALID_ROUTES = new Set(["pine_canyon", "moonlight_falls"]);
-const VALID_PLAYER_STATES = new Set(["ROAMING", "DRIVING", "CAR_DRIVER", "CAR_PASSENGER"]);
+const VALID_ITEMS = new Set(["raw_chicken", "spices", "camp_gear"]);
+const VALID_PLAYER_STATES = new Set([
+  "ROAMING",
+  "DRIVING",
+  "CHILLING",
+  "CAR_DRIVER",
+  "CAR_PASSENGER",
+]);
 const VALID_PROPS = new Set(["none", "helm", "bed", "stove", "ladder", "stairs", "lantern"]);
 
 /** @type {Record<string, { players: Record<string, any>, boatState: typeof DEFAULT_BOAT_STATE, boatTransform: { x: number, z: number, rotY: number, speed: number } }>} */
@@ -78,6 +90,8 @@ function normalizeName(raw) {
 function cloneDefaultBoatState() {
   return {
     ...DEFAULT_BOAT_STATE,
+    inventory: [],
+    collectedDropIds: [],
     boatBlueprint: {
       ...DEFAULT_BOAT_BLUEPRINT,
       tiles: Object.fromEntries(
@@ -197,6 +211,29 @@ function sanitizePatch(room, socketId, rawPatch) {
   }
   if (typeof rawPatch.boatReadyAtDock === "boolean") {
     clean.boatReadyAtDock = rawPatch.boatReadyAtDock;
+  }
+  if (Array.isArray(rawPatch.inventory)) {
+    const uniq = new Set(
+      rawPatch.inventory.filter((x) => typeof x === "string" && VALID_ITEMS.has(x))
+    );
+    clean.inventory = Array.from(uniq);
+  }
+  if (Array.isArray(rawPatch.collectedDropIds)) {
+    const uniq = new Set(
+      rawPatch.collectedDropIds
+        .filter((x) => typeof x === "string")
+        .map((x) => x.slice(0, 40))
+    );
+    clean.collectedDropIds = Array.from(uniq).slice(0, 30);
+  }
+  if (typeof rawPatch.isAnchored === "boolean") {
+    clean.isAnchored = rawPatch.isAnchored;
+  }
+  if (rawPatch.cookingStartedAt === null || Number.isFinite(rawPatch.cookingStartedAt)) {
+    clean.cookingStartedAt = rawPatch.cookingStartedAt;
+  }
+  if (typeof rawPatch.chickenReady === "boolean") {
+    clean.chickenReady = rawPatch.chickenReady;
   }
   if (rawPatch.boatBlueprint && typeof rawPatch.boatBlueprint === "object") {
     const rawBp = rawPatch.boatBlueprint;
@@ -337,11 +374,68 @@ io.on("connection", (socket) => {
     const room = rooms[roomId];
     if (!room || !room.players[socket.id]) return;
 
+    const prevPhase = room.boatState.gamePhase;
     const clean = sanitizePatch(room, socket.id, payload.patch);
     if (!clean) return;
 
     Object.assign(room.boatState, clean);
     io.to(roomId).emit("state:patched", { boatState: room.boatState });
+
+    // On any phase transition, always release both car seats so no player stays stuck seated
+    const phaseChanged = clean.gamePhase && clean.gamePhase !== prevPhase;
+    if (phaseChanged) {
+      let carCleared = false;
+      if (room.carState.driverId !== null || room.carState.passengerId !== null) {
+        room.carState.driverId = null;
+        room.carState.passengerId = null;
+        carCleared = true;
+      }
+      for (const p of Object.values(room.players)) {
+        if (p.state === "CAR_DRIVER" || p.state === "CAR_PASSENGER") {
+          p.state = "ROAMING";
+        }
+      }
+      if (carCleared) {
+        io.to(roomId).emit("car:state", room.carState);
+      }
+
+      // Returning from BOAT_BUILDER -> HUB_FOREST with boat delivered:
+      // Synchronize BOTH players AND the car cleanly outside the Boat Yard
+      if (
+        prevPhase === "BOAT_BUILDER" &&
+        clean.gamePhase === "HUB_FOREST" &&
+        room.boatState.boatReadyAtDock
+      ) {
+        room.carTransform = {
+          x: 9.8,
+          z: -4,
+          rotY: -Math.PI / 2,
+          speed: 0,
+          steerAngle: 0,
+        };
+        const playerIds = Object.keys(room.players);
+        const spawns = {};
+        playerIds.forEach((id, idx) => {
+          const zOffset = idx * 1.6;
+          spawns[id] = {
+            x: 12.6,
+            z: -1.8 + zOffset,
+            rotY: 0.6,
+            camYaw: 0.6,
+          };
+          room.players[id].localX = spawns[id].x;
+          room.players[id].localY = 0;
+          room.players[id].localZ = spawns[id].z;
+          room.players[id].rotY = spawns[id].rotY;
+          room.players[id].state = "ROAMING";
+        });
+        io.to(roomId).emit("car:transformed", room.carTransform);
+        io.to(roomId).emit("hub:spawn", {
+          carTransform: room.carTransform,
+          spawns,
+        });
+      }
+    }
   });
 
   socket.on("player:move", (payload = {}) => {

@@ -21,6 +21,8 @@ export interface HubPlayerLocalState {
   x: number;
   z: number;
   rotY: number;
+  camYaw: number;
+  camPitch: number;
   isMoving: boolean;
 }
 
@@ -49,8 +51,23 @@ export const hubPlayerState: HubPlayerLocalState = {
   x: LANDMARKS.dropZone.playerSpawn.x,
   z: LANDMARKS.dropZone.playerSpawn.z,
   rotY: 0,
+  camYaw: 0,
+  camPitch: 0.48,
   isMoving: false,
 };
+
+export function resetHubPlayerTo(
+  x: number,
+  z: number,
+  rotY: number,
+  camYaw = rotY
+): void {
+  hubPlayerState.x = x;
+  hubPlayerState.z = z;
+  hubPlayerState.rotY = rotY;
+  hubPlayerState.camYaw = camYaw;
+  hubPlayerState.isMoving = false;
+}
 
 export function resetHubCarTo(x: number, z: number, rotY: number): void {
   carPhysics.x = x;

@@ -5,6 +5,7 @@ import {
   WOOD_SWATCHES,
 } from "../../config/boatBlueprint";
 import type { BoatBlueprint, BoatWindow } from "../../config/boatBlueprint";
+import { ROUTE_META } from "../../config/chunksConfig";
 import { LANDMARKS } from "../../config/forestConfig";
 import { emitStatePatch, requestCarExit } from "../../network/socketClient";
 import { resetBoatInput } from "../../store/boatInput";
@@ -221,10 +222,12 @@ export default function BuilderToolbar() {
     resetBoatInput();
     requestCarExit();
 
-    // Place player right outside the Boat Yard with the car parked cleanly beside them
+    // Place local player & car cleanly outside the Boat Yard facing the open road/car
+    // (When connected, server broadcasts `hub:spawn` to sync BOTH players identically!)
     hubPlayerState.x = LANDMARKS.boatYard.returnPlayerPos.x;
     hubPlayerState.z = LANDMARKS.boatYard.returnPlayerPos.z;
-    hubPlayerState.rotY = Math.PI / 2;
+    hubPlayerState.rotY = 0.6;
+    hubPlayerState.camYaw = 0.6;
     resetHubCarTo(
       LANDMARKS.boatYard.parkingPos.x,
       LANDMARKS.boatYard.parkingPos.z,
@@ -235,6 +238,7 @@ export default function BuilderToolbar() {
     setLaunchError(null);
     setPlayerMode("ROAMING");
     setField("hubMode", "ROAMING");
+    setField("isAnchored", false);
     setField("boatReadyAtDock", true);
     setField("gamePhase", "HUB_FOREST");
     emitStatePatch({
@@ -242,6 +246,7 @@ export default function BuilderToolbar() {
       boatReadyAtDock: true,
       boatBlueprint,
       selectedRoute,
+      isAnchored: false,
       driverId: null,
     });
   };
@@ -258,7 +263,7 @@ export default function BuilderToolbar() {
         fontFamily: "system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Top-center Floor Switcher & Launch button */}
+      {/* Top-center Floor Switcher */}
       <div
         style={{
           position: "absolute",
@@ -307,60 +312,113 @@ export default function BuilderToolbar() {
             </button>
           ))}
         </div>
+      </div>
 
-        {/* Route selector synced to both players */}
+      {/* Prominent Select River Route panel paired directly above Deliver Boat button */}
+      <div
+        style={{
+          position: "absolute",
+          top: 62,
+          right: 18,
+          width: 268,
+          padding: 12,
+          borderRadius: 16,
+          background: "rgba(15, 23, 42, 0.84)",
+          border: "1px solid rgba(255, 255, 255, 0.16)",
+          backdropFilter: "blur(14px)",
+          boxShadow: "0 14px 36px rgba(0, 0, 0, 0.4)",
+          pointerEvents: "auto",
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+          color: "#f8fafc",
+          boxSizing: "border-box",
+        }}
+      >
         <div
           style={{
-            display: "flex",
-            padding: 3,
-            borderRadius: 999,
-            background: "rgba(15, 23, 42, 0.72)",
-            border: "1px solid rgba(255, 255, 255, 0.16)",
-            backdropFilter: "blur(12px)",
-            gap: 3,
+            fontSize: 11,
+            fontWeight: 700,
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            color: "rgba(148, 163, 184, 0.92)",
           }}
         >
-          {(
-            [
-              { id: "pine_canyon", label: "Pine Canyon" },
-              { id: "moonlight_falls", label: "Moonlight Falls" },
-            ] as const
-          ).map((r) => (
+          Select River Route
+        </div>
+
+        {(["pine_canyon", "moonlight_falls"] as const).map((routeId) => {
+          const meta = ROUTE_META[routeId];
+          const active = selectedRoute === routeId;
+          return (
             <button
-              key={r.id}
+              key={routeId}
               type="button"
-              onClick={() => handleSelectRoute(r.id)}
+              onClick={() => handleSelectRoute(routeId)}
               style={{
-                padding: "6px 12px",
-                borderRadius: 999,
-                border: "none",
-                background:
-                  selectedRoute === r.id
-                    ? r.id === "moonlight_falls"
-                      ? "rgba(79, 70, 229, 0.85)"
-                      : "rgba(217, 119, 6, 0.85)"
-                    : "transparent",
+                textAlign: "left",
+                padding: "9px 11px",
+                borderRadius: 12,
+                border: active
+                  ? `1.5px solid ${meta.accent}`
+                  : "1px solid rgba(255, 255, 255, 0.14)",
+                background: active
+                  ? routeId === "moonlight_falls"
+                    ? "rgba(79, 70, 229, 0.24)"
+                    : "rgba(217, 119, 6, 0.22)"
+                  : "rgba(30, 41, 59, 0.55)",
+                boxShadow: active ? `0 0 18px ${meta.accent}33` : "none",
                 color: "#f8fafc",
-                fontSize: 12,
-                fontWeight: 600,
                 cursor: "pointer",
-                whiteSpace: "nowrap",
+                display: "flex",
+                flexDirection: "column",
+                gap: 3,
               }}
             >
-              {r.label}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 6,
+                }}
+              >
+                <span style={{ fontSize: 13, fontWeight: 700 }}>
+                  {meta.title}
+                </span>
+                <span
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: 999,
+                    background: active ? meta.accent : "rgba(148, 163, 184, 0.35)",
+                    flexShrink: 0,
+                  }}
+                />
+              </div>
+              <span
+                style={{
+                  fontSize: 11,
+                  lineHeight: 1.32,
+                  color: "rgba(203, 213, 225, 0.85)",
+                }}
+              >
+                {meta.description}
+              </span>
             </button>
-          ))}
-        </div>
+          );
+        })}
 
         <button
           type="button"
           onClick={handleDeliverBoat}
           style={{
-            padding: "10px 18px",
-            borderRadius: 999,
-            border: "1px solid rgba(74, 222, 128, 0.7)",
-            background: "rgba(21, 128, 61, 0.86)",
-            backdropFilter: "blur(12px)",
+            marginTop: 2,
+            width: "100%",
+            padding: "10px 14px",
+            borderRadius: 12,
+            border: "1px solid rgba(74, 222, 128, 0.72)",
+            background: "rgba(21, 128, 61, 0.9)",
             color: "#fff",
             fontSize: 13,
             fontWeight: 700,

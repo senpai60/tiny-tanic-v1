@@ -36,6 +36,7 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
 
     let moving = false;
     let isRemoteDriving = player.state === "DRIVING";
+    let isRemoteChilling = player.state === "CHILLING";
 
     if (target) {
       const alpha = 1 - Math.exp(-12 * dt);
@@ -43,12 +44,13 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
       const nextY = THREE.MathUtils.lerp(cur.y, target.localY, alpha);
       const nextZ = THREE.MathUtils.lerp(cur.z, target.localZ, alpha);
       const movedDist = Math.hypot(nextX - cur.x, nextZ - cur.z);
-      moving = movedDist > 0.002 && target.state !== "DRIVING";
+      isRemoteDriving = target.state === "DRIVING";
+      isRemoteChilling = target.state === "CHILLING";
+      moving = movedDist > 0.002 && !isRemoteDriving && !isRemoteChilling;
       cur.x = nextX;
       cur.y = nextY;
       cur.z = nextZ;
       cur.yaw = dampAngle(cur.yaw, target.rotY, 12, dt);
-      isRemoteDriving = target.state === "DRIVING";
     }
 
     if (rootRef.current) {
@@ -64,15 +66,17 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
 
     if (bodyRef.current) {
       bodyRef.current.position.y = bounce;
-      bodyRef.current.rotation.x = moving ? 0.08 : 0;
+      bodyRef.current.rotation.x = moving ? 0.08 : isRemoteChilling ? -0.1 : 0;
     }
     if (leftLegRef.current && rightLegRef.current) {
-      leftLegRef.current.rotation.x = damp(leftLegRef.current.rotation.x, swing, 12, dt);
-      rightLegRef.current.rotation.x = damp(rightLegRef.current.rotation.x, -swing, 12, dt);
+      const targetLeg = isRemoteChilling ? Math.PI / 2.2 : swing;
+      const targetLegR = isRemoteChilling ? Math.PI / 2.2 : -swing;
+      leftLegRef.current.rotation.x = damp(leftLegRef.current.rotation.x, targetLeg, 12, dt);
+      rightLegRef.current.rotation.x = damp(rightLegRef.current.rotation.x, targetLegR, 12, dt);
     }
     if (leftArmRef.current && rightArmRef.current) {
-      const targetLeftArm = isRemoteDriving ? 0.08 : -swing * 0.85;
-      const targetRightArm = isRemoteDriving ? 0.65 : swing * 0.85;
+      const targetLeftArm = isRemoteDriving ? 0.08 : isRemoteChilling ? 0.25 : -swing * 0.85;
+      const targetRightArm = isRemoteDriving ? 0.65 : isRemoteChilling ? 0.25 : swing * 0.85;
       leftArmRef.current.rotation.x = damp(leftArmRef.current.rotation.x, targetLeftArm, 10, dt);
       rightArmRef.current.rotation.x = damp(rightArmRef.current.rotation.x, targetRightArm, 10, dt);
     }

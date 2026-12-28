@@ -172,7 +172,7 @@ export default function HubHUD() {
           ? "DRIVING CAR · WASD / Arrows · [F] Exit"
           : hubMode === "CAR_PASSENGER"
             ? "PASSENGER · Enjoy the ride · [F] Exit"
-            : "FOREST HUB · WASD to walk · [F] Interact"}
+            : "FOREST HUB · WASD to walk · Drag / Q-E to look · [F] Interact"}
       </div>
 
       <div
