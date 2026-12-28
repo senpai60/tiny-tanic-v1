@@ -3,6 +3,7 @@ import AudioWidget from "./components/ui/AudioWidget";
 import BuilderToolbar from "./components/ui/BuilderToolbar";
 import ChatDrawer from "./components/ui/ChatDrawer";
 import DriveHUD from "./components/ui/DriveHUD";
+import ForzaMiniMap from "./components/ui/ForzaMiniMap";
 import HubHUD from "./components/ui/HubHUD";
 import LobbyOverlay from "./components/ui/LobbyOverlay";
 import MobileControls from "./components/ui/MobileControls";
@@ -17,6 +18,7 @@ export default function App() {
       <RoomBadge />
       <PhaseSwitcher />
       <HubHUD />
+      <ForzaMiniMap />
       <DriveHUD />
       <BuilderToolbar />
       <AudioWidget />

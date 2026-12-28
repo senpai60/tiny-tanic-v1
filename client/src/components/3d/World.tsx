@@ -68,7 +68,7 @@ const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
     sunColor: "#fff4d6",
     envPreset: "park",
     envIntensity: 0.65,
-    fogRange: { hub: [44, 148], builder: [18, 68], river: [18, 105] },
+    fogRange: { hub: [58, 198], builder: [18, 68], river: [18, 105] },
   },
   sunset: {
     bg: "#a87e75",
@@ -81,7 +81,7 @@ const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
     sunColor: "#ffb066",
     envPreset: "sunset",
     envIntensity: 0.58,
-    fogRange: { hub: [42, 142], builder: [18, 66], river: [16, 98] },
+    fogRange: { hub: [54, 192], builder: [18, 66], river: [16, 98] },
   },
   night: {
     bg: "#091121",
@@ -94,7 +94,7 @@ const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
     sunColor: "#93c5fd",
     envPreset: "night",
     envIntensity: 0.3,
-    fogRange: { hub: [38, 132], builder: [16, 62], river: [14, 88] },
+    fogRange: { hub: [48, 182], builder: [16, 62], river: [14, 88] },
   },
 };
 

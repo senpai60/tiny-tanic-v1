@@ -25,7 +25,7 @@ const HIDE_AVATAR_INSIDE_CAR = true; // Closed-roof SUV: prevent clipping throug
 const DRIVER_SEAT_OFFSET: [number, number, number] = [-0.45, 0.72, 0.15];
 const PASSENGER_SEAT_OFFSET: [number, number, number] = [0.45, 0.72, 0.15];
 
-const MAX_CAR_SPEED = 14.0;
+const MAX_CAR_SPEED = 11.8; // Scenic unhurried SUV cruise across the grand ~1,774u island road trip
 const MAX_REVERSE_SPEED = -5.5;
 const CAR_ACCEL = 11.0;
 const CAR_DRAG = 2.8;

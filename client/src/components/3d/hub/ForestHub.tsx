@@ -1,26 +1,27 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Float, Text } from "@react-three/drei";
 import * as THREE from "three";
 import {
+  BOAT_YARD_T,
   BRIDGE_INFO,
+  CULL_RADIUS,
   FOREST_WATER_Y,
+  getNearestRoadInfo,
   HUB_LAMPS,
   INSTANCED_BOULDERS,
-  INSTANCED_BUSHES,
-  INSTANCED_TREES,
   LANDMARKS,
-  RIVER_SHORE_Z,
   ROAD_FENCES,
   ROAD_SAMPLES,
   ROAD_WIDTH,
   SIGNPOSTS,
+  TREE_CELLS,
   VALLEY_HILLS,
 } from "../../../config/forestConfig";
 import type {
   FenceRun,
-  InstancedProp,
   SignpostSpec,
+  TreeCell,
 } from "../../../config/forestConfig";
 import {
   GROUND_NORMAL_SCALE,
@@ -30,15 +31,138 @@ import {
   useWoodPBR,
   WOOD_NORMAL_SCALE,
 } from "../../../hooks/usePBRTextures";
-import type { PBRMapSet } from "../../../hooks/usePBRTextures";
 import { useBoatStore } from "../../../store/useBoatStore";
-import BlueprintBoat from "../parts/BlueprintBoat";
-import InstancedGLBForest from "../InstancedGLBForest";
 import { IS_MOBILE_GPU } from "../../../utils/device";
+import InstancedGLBForest from "../InstancedGLBForest";
+import BlueprintBoat from "../parts/BlueprintBoat";
 
 /**
- * Generates a continuous smooth flat ribbon BufferGeometry directly from ROAD_SAMPLES.
+ * Generates a crisp glowing chevron arrow texture for the Forza Horizon 3D racing line.
  */
+function createChevronTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Outer soft glow halo
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 22;
+    ctx.beginPath();
+    ctx.moveTo(22, 86);
+    ctx.lineTo(64, 34);
+    ctx.lineTo(106, 86);
+    ctx.stroke();
+
+    // Crisp bright inner chevron core
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(22, 86);
+    ctx.lineTo(64, 34);
+    ctx.lineTo(106, 86);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const GUIDE_CHEVRON_COUNT = 18;
+const GUIDE_STEP_SAMPLES = 2; // Spacing along the road spline ahead of player
+
+/**
+ * Forza Horizon–style dynamic 3D floating pathfinding guide chevrons.
+ * Always leads forward from the car/player's current road position toward the active landmark:
+ *   - Amber/Gold (#fbbf24) -> Boat Yard (before boat is delivered)
+ *   - Emerald (#4ade80)    -> River Launch Dock (after boat is delivered!)
+ * Zero React re-renders: animated smoothly inside useFrame().
+ */
+function ForzaGuidePath() {
+  const chevronTex = useMemo(() => createChevronTexture(), []);
+  const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const matRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
+  const { camera } = useThree();
+
+  useEffect(() => () => chevronTex.dispose(), [chevronTex]);
+
+  useFrame((state) => {
+    const boatReady = useBoatStore.getState().boatReadyAtDock;
+    const targetIdx = boatReady
+      ? ROAD_SAMPLES.length - 1
+      : Math.round(BOAT_YARD_T * (ROAD_SAMPLES.length - 1));
+    const guideColor = boatReady ? "#4ade80" : "#fbbf24";
+
+    const nearest = getNearestRoadInfo(camera.position.x, camera.position.z);
+    const startIdx = nearest.sample.i;
+    const dir = targetIdx >= startIdx ? 1 : -1;
+    const t = state.clock.elapsedTime;
+
+    for (let i = 0; i < GUIDE_CHEVRON_COUNT; i++) {
+      const m = meshRefs.current[i];
+      const mat = matRefs.current[i];
+      if (!m || !mat) continue;
+
+      const sIdx = startIdx + dir * (2 + i * GUIDE_STEP_SAMPLES);
+      if (
+        (dir > 0 && sIdx > targetIdx) ||
+        (dir < 0 && sIdx < targetIdx) ||
+        sIdx < 0 ||
+        sIdx >= ROAD_SAMPLES.length
+      ) {
+        m.visible = false;
+        continue;
+      }
+
+      const s = ROAD_SAMPLES[sIdx];
+      m.visible = true;
+      m.position.set(s.x, 0.24, s.z);
+      // Point chevron cleanly along travel direction (flat on road surface)
+      const heading = Math.atan2(s.tx * dir, s.tz * dir);
+      m.rotation.set(-Math.PI / 2, 0, -heading + Math.PI);
+
+      // Animated flowing chase wave toward the objective
+      const wave = 0.5 + 0.5 * Math.sin(t * 5.2 - i * 0.55);
+      const distFade = 1 - i / GUIDE_CHEVRON_COUNT;
+      mat.color.set(guideColor);
+      mat.opacity = (0.28 + wave * 0.58) * (0.45 + 0.55 * distFade);
+    }
+  });
+
+  return (
+    <group>
+      {Array.from({ length: GUIDE_CHEVRON_COUNT }).map((_, i) => (
+        <mesh
+          key={i}
+          ref={(el) => {
+            meshRefs.current[i] = el;
+          }}
+        >
+          <planeGeometry args={[3.4, 3.4]} />
+          <meshBasicMaterial
+            ref={(el) => {
+              matRefs.current[i] = el;
+            }}
+            map={chevronTex}
+            color="#fbbf24"
+            transparent
+            opacity={0.7}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
 function createRoadRibbonGeometry(width: number, y: number): THREE.BufferGeometry {
   const n = ROAD_SAMPLES.length;
   const positions = new Float32Array(n * 2 * 3);
@@ -48,11 +172,9 @@ function createRoadRibbonGeometry(width: number, y: number): THREE.BufferGeometr
   for (let i = 0; i < n; i++) {
     const s = ROAD_SAMPLES[i];
     const vIdx = i * 6;
-    // Left vertex
     positions[vIdx] = s.x - s.nx * half;
     positions[vIdx + 1] = y;
     positions[vIdx + 2] = s.z - s.nz * half;
-    // Right vertex
     positions[vIdx + 3] = s.x + s.nx * half;
     positions[vIdx + 4] = y;
     positions[vIdx + 5] = s.z + s.nz * half;
@@ -75,10 +197,10 @@ function createRoadRibbonGeometry(width: number, y: number): THREE.BufferGeometr
 
 function WindingRoadMesh() {
   const shoulderGeo = useMemo(
-    () => createRoadRibbonGeometry(ROAD_WIDTH + 2.4, 0.015),
+    () => createRoadRibbonGeometry(ROAD_WIDTH + 2.8, 0.018),
     []
   );
-  const roadGeo = useMemo(() => createRoadRibbonGeometry(ROAD_WIDTH, 0.032), []);
+  const roadGeo = useMemo(() => createRoadRibbonGeometry(ROAD_WIDTH, 0.036), []);
 
   useEffect(() => {
     return () => {
@@ -89,135 +211,209 @@ function WindingRoadMesh() {
 
   return (
     <group>
-      <mesh geometry={shoulderGeo}>
-        <meshStandardMaterial color="#6b5e42" roughness={0.99} />
+      <mesh geometry={shoulderGeo} receiveShadow>
+        <meshStandardMaterial color="#655941" roughness={0.99} />
       </mesh>
-      <mesh geometry={roadGeo}>
-        <meshStandardMaterial color="#967c5c" roughness={0.96} />
+      <mesh geometry={roadGeo} receiveShadow>
+        <meshStandardMaterial color="#9c805e" roughness={0.96} />
       </mesh>
     </group>
   );
 }
 
 /**
- * Ultra-optimized GLB pine forest using /models/pine_tree.glb (~2 draw calls!).
- * On mobile GPUs, keeps roadside pines dense while thinning distant background trees by ~38%.
+ * Spatial occlusion-culled GLB pine forest:
+ * Splits 800+ pines into 140x140m cells and hides any cell beyond CULL_RADIUS (fog wall!)
+ * so mobile GPUs stay silky smooth at 60 FPS across the giant ~2,500u island.
  */
-function InstancedPineForest() {
-  const instances = useMemo(() => {
-    const mobileLimit = IS_MOBILE_GPU
-      ? Math.round(INSTANCED_TREES.length * 0.62)
-      : INSTANCED_TREES.length;
-    return INSTANCED_TREES.slice(0, mobileLimit).map((t) => ({
-      x: t.x,
-      y: 0,
-      z: t.z,
-      scale: 0.78 + t.tint * 0.65, // Organic 0.78..1.43 variation (~9.5..17m tall)
-      rotY: t.rotY,
-      tint: t.tint,
-    }));
+function CulledForestCells() {
+  const cellRefs = useRef<(THREE.Group | null)[]>([]);
+  const lastCheckPos = useRef({ x: 9999, z: 9999 });
+  const { camera } = useThree();
+
+  const preparedCells = useMemo<
+    Array<{ cell: TreeCell; instances: Array<{ x: number; y: number; z: number; scale: number; rotY: number; tint: number }> }>
+  >(() => {
+    return TREE_CELLS.map((cell) => {
+      const limit = IS_MOBILE_GPU
+        ? Math.max(1, Math.round(cell.items.length * 0.62))
+        : cell.items.length;
+      return {
+        cell,
+        instances: cell.items.slice(0, limit).map((t) => ({
+          x: t.x,
+          y: 0,
+          z: t.z,
+          scale: 0.8 + t.tint * 0.72,
+          rotY: t.rotY,
+          tint: t.tint,
+        })),
+      };
+    });
   }, []);
 
+  useFrame(() => {
+    const cx = camera.position.x;
+    const cz = camera.position.z;
+    if (Math.hypot(cx - lastCheckPos.current.x, cz - lastCheckPos.current.z) < 12) {
+      return;
+    }
+    lastCheckPos.current.x = cx;
+    lastCheckPos.current.z = cz;
+
+    for (let i = 0; i < preparedCells.length; i++) {
+      const grp = cellRefs.current[i];
+      if (!grp) continue;
+      const cell = preparedCells[i].cell;
+      const d = Math.hypot(cx - cell.cx, cz - cell.cz);
+      grp.visible = d <= CULL_RADIUS;
+    }
+  });
+
   return (
-    <InstancedGLBForest
-      instances={instances}
-      castShadow={!IS_MOBILE_GPU}
-      receiveShadow
-      baseScale={1}
-    />
+    <group>
+      {preparedCells.map(({ cell, instances }, i) => (
+        <group
+          key={cell.key}
+          ref={(el) => {
+            cellRefs.current[i] = el;
+          }}
+        >
+          <InstancedGLBForest
+            instances={instances}
+            castShadow={false}
+            receiveShadow
+            baseScale={1}
+          />
+        </group>
+      ))}
+    </group>
   );
 }
 
-function InstancedPropsLayer({
-  items,
-  geometry,
-  color,
-  yFactor,
-  pbr,
-}: {
-  items: InstancedProp[];
-  geometry: THREE.BufferGeometry;
-  color: string;
-  yFactor: number;
-  pbr?: PBRMapSet;
-}) {
+function InstancedBoulders() {
   const ref = useRef<THREE.InstancedMesh>(null);
+  const boulderRock = useRockPBR(1, 1);
 
   useLayoutEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
     const dummy = new THREE.Object3D();
-    const c = new THREE.Color();
-
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      dummy.position.set(it.x, yFactor * it.scale, it.z);
-      dummy.rotation.set(it.tint * 0.2, it.rotY, (it.tint - 0.5) * 0.15);
-      dummy.scale.set(
-        it.scale * (0.9 + it.tint * 0.3),
-        it.scale * (0.7 + it.tint * 0.35),
-        it.scale
-      );
+    for (let i = 0; i < INSTANCED_BOULDERS.length; i++) {
+      const b = INSTANCED_BOULDERS[i];
+      dummy.position.set(b.x, b.scale * 0.3, b.z);
+      dummy.rotation.set(b.tint * 0.3, b.rotY, (b.tint - 0.5) * 0.2);
+      dummy.scale.set(b.scale * 1.1, b.scale * 0.72, b.scale);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
-      c.set(color).offsetHSL(0, (it.tint - 0.5) * 0.06, (it.tint - 0.5) * 0.1);
-      mesh.setColorAt(i, c);
     }
     mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [items, color, yFactor]);
+  }, []);
 
   return (
-    <instancedMesh ref={ref} args={[geometry, undefined, items.length]}>
+    <instancedMesh ref={ref} args={[undefined, undefined, INSTANCED_BOULDERS.length]}>
+      <dodecahedronGeometry args={[0.72, 0]} />
       <meshStandardMaterial
-        color="#ffffff"
-        map={pbr?.map}
-        normalMap={pbr?.normalMap}
-        normalScale={pbr ? ROCK_NORMAL_SCALE : undefined}
-        roughnessMap={pbr?.roughnessMap}
-        roughness={0.94}
-        flatShading={!pbr}
+        color="#c8c6c2"
+        map={boulderRock.map}
+        normalMap={boulderRock.normalMap}
+        normalScale={ROCK_NORMAL_SCALE}
+        roughnessMap={boulderRock.roughnessMap}
+        roughness={0.95}
       />
     </instancedMesh>
   );
 }
 
 function ValleyHills() {
-  const hillRock = useRockPBR(3, 2);
+  const hillRock = useRockPBR(4, 3);
   return (
     <group>
       {VALLEY_HILLS.map((h) => (
-        <mesh
-          key={h.id}
-          position={[h.x, h.scale[1] * 0.32, h.z]}
-          scale={h.scale}
-          rotation={[0, h.rotY, 0]}
-          castShadow
-          receiveShadow
-        >
-          <dodecahedronGeometry args={[1, 0]} />
-          <meshStandardMaterial
-            color={h.color}
-            map={hillRock.map}
-            normalMap={hillRock.normalMap}
-            normalScale={ROCK_NORMAL_SCALE}
-            roughnessMap={hillRock.roughnessMap}
-            roughness={0.96}
-          />
-        </mesh>
+        <group key={h.id} position={[h.x, 0, h.z]} rotation={[0, h.rotY, 0]}>
+          <mesh
+            position={[0, h.scale[1] * 0.3, 0]}
+            scale={h.scale}
+            receiveShadow
+          >
+            <dodecahedronGeometry args={[1, 0]} />
+            <meshStandardMaterial
+              color={h.color}
+              map={hillRock.map}
+              normalMap={hillRock.normalMap}
+              normalScale={ROCK_NORMAL_SCALE}
+              roughnessMap={hillRock.roughnessMap}
+              roughness={0.96}
+            />
+          </mesh>
+          {/* Crisp snow caps for the eastern Snowy Mountain massif (like The Forest map!) */}
+          {h.snowy && (
+            <mesh
+              position={[0, h.scale[1] * 0.78, 0]}
+              scale={[h.scale[0] * 0.58, h.scale[1] * 0.42, h.scale[2] * 0.58]}
+            >
+              <coneGeometry args={[1.15, 1.35, 6]} />
+              <meshStandardMaterial color="#e8eef5" roughness={0.85} flatShading />
+            </mesh>
+          )}
+        </group>
       ))}
     </group>
   );
 }
 
-/**
- * Wooden signpost with crisp 3D triangular wooden pointer tip + plain ASCII text
- * (eliminates missing Unicode glyph boxes!).
- */
+function GeeseLakeAndSinkhole() {
+  const { geeseLake, sinkhole } = LANDMARKS;
+  const rockPBR = useRockPBR(4, 2);
+  return (
+    <group>
+      {/* Geese Lake scenic shoreline */}
+      <mesh
+        position={[geeseLake.x, 0.05, geeseLake.z]}
+        rotation={[-Math.PI / 2, 0, 0]}
+      >
+        <circleGeometry args={[geeseLake.radius, 32]} />
+        <meshStandardMaterial
+          color="#1e6f8c"
+          roughness={0.18}
+          metalness={0.5}
+        />
+      </mesh>
+      <mesh
+        position={[geeseLake.x, 0.02, geeseLake.z]}
+        rotation={[-Math.PI / 2, 0, 0]}
+      >
+        <ringGeometry args={[geeseLake.radius - 1.2, geeseLake.radius + 4.5, 32]} />
+        <meshStandardMaterial color="#8f7d60" roughness={0.98} />
+      </mesh>
+
+      {/* Iconic Central Sinkhole deep abyss crater */}
+      <group position={[sinkhole.x, 0, sinkhole.z]}>
+        {/* Dark abyss bottom */}
+        <mesh position={[0, -0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[sinkhole.radius - 1, 28]} />
+          <meshStandardMaterial color="#0b1218" roughness={1} />
+        </mesh>
+        {/* Jagged rocky crater rim */}
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[sinkhole.radius, 5.5, 7, 24]} />
+          <meshStandardMaterial
+            color="#4b4744"
+            map={rockPBR.map}
+            normalMap={rockPBR.normalMap}
+            normalScale={ROCK_NORMAL_SCALE}
+            roughness={0.96}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
 function RoadSign({ spec }: { spec: SignpostSpec }) {
   const isLeft = spec.arrowDir === "left";
   const isRight = spec.arrowDir === "right";
-  const tipX = isLeft ? -1.35 : isRight ? 1.35 : 0;
+  const tipX = isLeft ? -1.45 : isRight ? 1.45 : 0;
   const tipRotZ = isLeft ? Math.PI / 2 : isRight ? -Math.PI / 2 : 0;
 
   return (
@@ -227,12 +423,11 @@ function RoadSign({ spec }: { spec: SignpostSpec }) {
         <meshStandardMaterial color="#4a3222" roughness={0.92} />
       </mesh>
       <mesh position={[0, 1.85, 0.06]}>
-        <boxGeometry args={[2.35, 0.56, 0.1]} />
+        <boxGeometry args={[2.55, 0.56, 0.1]} />
         <meshStandardMaterial color="#6b4423" roughness={0.86} />
       </mesh>
-      {/* Clean 3D wooden arrow pointer instead of Unicode arrow glyph */}
       {spec.arrowDir === "forward" ? (
-        <mesh position={[0, 2.34, 0.06]} rotation={[0, 0, 0]}>
+        <mesh position={[0, 2.34, 0.06]}>
           <coneGeometry args={[0.26, 0.42, 4]} />
           <meshStandardMaterial color="#a47148" roughness={0.82} flatShading />
         </mesh>
@@ -244,7 +439,7 @@ function RoadSign({ spec }: { spec: SignpostSpec }) {
       )}
       <Text
         position={[0, 1.85, 0.125]}
-        fontSize={0.22}
+        fontSize={0.21}
         color="#fef3c7"
         anchorX="center"
         anchorY="middle"
@@ -287,32 +482,54 @@ function WoodenFence({ run }: { run: FenceRun }) {
   );
 }
 
-function RusticLamppost({ x, z, tint }: { x: number; z: number; tint: string }) {
+/**
+ * Only enables actual Three.js pointLights on the closest nearby lampposts
+ * so the GPU fragment shader stays super fast across the whole peninsula!
+ */
+function CulledLampposts() {
+  const lightRefs = useRef<(THREE.PointLight | null)[]>([]);
+  const { camera } = useThree();
+
+  useFrame(() => {
+    const cx = camera.position.x;
+    const cz = camera.position.z;
+    for (let i = 0; i < HUB_LAMPS.length; i++) {
+      const l = lightRefs.current[i];
+      if (!l) continue;
+      const spec = HUB_LAMPS[i];
+      l.visible = Math.hypot(cx - spec.x, cz - spec.z) <= 85;
+    }
+  });
+
   return (
-    <group position={[x, 0, z]}>
-      <mesh position={[0, 1.4, 0]}>
-        <cylinderGeometry args={[0.075, 0.115, 2.8, 6]} />
-        <meshStandardMaterial color="#3b2618" roughness={0.92} flatShading />
-      </mesh>
-      <mesh position={[0, 2.75, 0.24]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.045, 0.055, 0.54, 6]} />
-        <meshStandardMaterial color="#3b2618" roughness={0.92} />
-      </mesh>
-      <mesh position={[0, 2.54, 0.48]}>
-        <sphereGeometry args={[0.16, 10, 10]} />
-        <meshStandardMaterial
-          color="#fff4d6"
-          emissive={tint}
-          emissiveIntensity={2.1}
-        />
-      </mesh>
-      <pointLight
-        position={[0, 2.4, 0.48]}
-        color={tint}
-        intensity={10}
-        distance={14}
-        decay={2}
-      />
+    <group>
+      {HUB_LAMPS.map((lamp, i) => (
+        <group key={lamp.id} position={[lamp.x, 0, lamp.z]}>
+          <mesh position={[0, 1.4, 0]}>
+            <cylinderGeometry args={[0.075, 0.115, 2.8, 6]} />
+            <meshStandardMaterial color="#3b2618" roughness={0.92} flatShading />
+          </mesh>
+          <mesh position={[0, 2.58, 0]}>
+            <sphereGeometry args={[0.17, 8, 8]} />
+            <meshStandardMaterial
+              color="#fff4d6"
+              emissive={lamp.tint}
+              emissiveIntensity={2.3}
+            />
+          </mesh>
+          <pointLight
+            ref={(el) => {
+              lightRefs.current[i] = el;
+            }}
+            position={[0, 2.45, 0]}
+            color={lamp.tint}
+            intensity={12}
+            distance={18}
+            decay={2}
+            visible={false}
+          />
+        </group>
+      ))}
     </group>
   );
 }
@@ -320,35 +537,19 @@ function RusticLamppost({ x, z, tint }: { x: number; z: number; tint: string }) 
 function ForestBridgeAndStream() {
   const { x, z, rotY, width, length } = BRIDGE_INFO;
   const hw = width / 2;
-  const plankCount = 12;
+  const plankCount = 14;
   const bridgeWood = useWoodPBR(2, 1);
 
   return (
     <group position={[x, 0, z]} rotation={[0, rotY, 0]}>
-      {/* Forest stream passing perpendicularly underneath the bridge */}
       <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[120, 9.2]} />
-        <meshStandardMaterial
-          color="#25748c"
-          roughness={0.2}
-          metalness={0.42}
-        />
+        <planeGeometry args={[180, 11.5]} />
+        <meshStandardMaterial color="#25748c" roughness={0.2} metalness={0.45} />
       </mesh>
-      {/* Sandy stream bank shoulders */}
-      <mesh position={[0, 0.02, -5.2]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[120, 2.0]} />
-        <meshStandardMaterial color="#7d6e52" roughness={0.98} />
-      </mesh>
-      <mesh position={[0, 0.02, 5.2]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[120, 2.0]} />
-        <meshStandardMaterial color="#7d6e52" roughness={0.98} />
-      </mesh>
-
-      {/* Raised wooden bridge deck planks */}
       {Array.from({ length: plankCount }).map((_, i) => {
         const pz = -length / 2 + ((i + 0.5) * length) / plankCount;
         return (
-          <mesh key={i} position={[0, 0.22, pz]} castShadow receiveShadow>
+          <mesh key={i} position={[0, 0.24, pz]} receiveShadow>
             <boxGeometry args={[width, 0.14, length / plankCount - 0.12]} />
             <meshStandardMaterial
               color={i % 2 === 0 ? "#c8a684" : "#b89572"}
@@ -361,109 +562,22 @@ function ForestBridgeAndStream() {
           </mesh>
         );
       })}
-      {/* Gently sloped entry/exit ramps so driving across is buttery smooth */}
       {([-1, 1] as const).map((dir) => (
         <mesh
           key={dir}
-          position={[0, 0.11, dir * (length / 2 + 1.0)]}
+          position={[0, 0.12, dir * (length / 2 + 1.1)]}
           rotation={[dir * 0.11, 0, 0]}
         >
-          <boxGeometry args={[width, 0.12, 2.2]} />
+          <boxGeometry args={[width, 0.12, 2.4]} />
           <meshStandardMaterial color="#7d5332" roughness={0.88} />
         </mesh>
       ))}
-      {/* Side guardrails & bridge corner lantern posts */}
       {([-hw + 0.18, hw - 0.18] as const).map((rx) => (
-        <group key={rx}>
-          <mesh position={[rx, 0.96, 0]}>
-            <boxGeometry args={[0.14, 0.12, length]} />
-            <meshStandardMaterial color="#5c3a21" roughness={0.88} />
-          </mesh>
-          <mesh position={[rx, 0.62, 0]}>
-            <boxGeometry args={[0.1, 0.09, length]} />
-            <meshStandardMaterial color="#6b4423" roughness={0.9} />
-          </mesh>
-          {([-length / 2 + 0.3, -length / 6, length / 6, length / 2 - 0.3] as const).map(
-            (pz) => (
-              <mesh key={pz} position={[rx, 0.62, pz]}>
-                <boxGeometry args={[0.2, 0.98, 0.2]} />
-                <meshStandardMaterial color="#4a2e1b" roughness={0.92} />
-              </mesh>
-            )
-          )}
-        </group>
+        <mesh key={rx} position={[rx, 0.96, 0]}>
+          <boxGeometry args={[0.14, 0.12, length]} />
+          <meshStandardMaterial color="#5c3a21" roughness={0.88} />
+        </mesh>
       ))}
-    </group>
-  );
-}
-
-function LookoutCamp() {
-  const flameRef = useRef<THREE.Mesh>(null);
-  useFrame((state) => {
-    if (!flameRef.current) return;
-    const f = 0.88 + Math.sin(state.clock.elapsedTime * 11.5) * 0.18;
-    flameRef.current.scale.set(f, 0.95 + (f - 0.88) * 1.4, f);
-  });
-
-  const { lookout } = LANDMARKS;
-  return (
-    <group>
-      {/* Gravel lookout pull-off pad */}
-      <mesh
-        position={[lookout.x, 0.03, lookout.z]}
-        rotation={[-Math.PI / 2, 0, 0]}
-      >
-        <circleGeometry args={[lookout.radius, 24]} />
-        <meshStandardMaterial color="#917b5e" roughness={0.98} />
-      </mesh>
-      {/* Cozy glowing campfire */}
-      <group position={lookout.campfirePos}>
-        <mesh position={[0, 0.09, 0]}>
-          <torusGeometry args={[0.62, 0.14, 6, 10]} />
-          <meshStandardMaterial color="#57534e" roughness={0.96} flatShading />
-        </mesh>
-        <mesh position={[0, 0.18, 0]} rotation={[0, 0.4, Math.PI / 2]}>
-          <cylinderGeometry args={[0.09, 0.1, 0.95, 6]} />
-          <meshStandardMaterial color="#4a2e1b" roughness={0.95} />
-        </mesh>
-        <mesh position={[0, 0.18, 0]} rotation={[0, -0.7, Math.PI / 2]}>
-          <cylinderGeometry args={[0.09, 0.1, 0.95, 6]} />
-          <meshStandardMaterial color="#3b2416" roughness={0.95} />
-        </mesh>
-        <mesh ref={flameRef} position={[0, 0.56, 0]}>
-          <coneGeometry args={[0.32, 0.84, 6]} />
-          <meshStandardMaterial
-            color="#fdba74"
-            emissive="#f97316"
-            emissiveIntensity={2.8}
-            flatShading
-          />
-        </mesh>
-        <pointLight
-          position={[0, 0.95, 0]}
-          color="#ff9f43"
-          intensity={16}
-          distance={16}
-          decay={2}
-        />
-      </group>
-      {/* Rustic wooden lookout bench */}
-      <group position={lookout.benchPos} rotation={[0, lookout.benchRotY, 0]}>
-        <mesh position={[0, 0.46, 0]}>
-          <boxGeometry args={[2.2, 0.1, 0.58]} />
-          <meshStandardMaterial color="#7c5233" roughness={0.86} />
-        </mesh>
-        <mesh position={[0, 0.86, 0.24]} rotation={[-0.14, 0, 0]}>
-          <boxGeometry args={[2.2, 0.42, 0.08]} />
-          <meshStandardMaterial color="#6b4423" roughness={0.88} />
-        </mesh>
-        {([-0.85, 0.85] as const).map((lx) => (
-          <mesh key={lx} position={[lx, 0.23, 0]}>
-            <boxGeometry args={[0.14, 0.46, 0.48]} />
-            <meshStandardMaterial color="#4a2e1b" roughness={0.92} />
-          </mesh>
-        ))}
-      </group>
     </group>
   );
 }
@@ -472,21 +586,20 @@ function LaunchBeacon() {
   const beamRef = useRef<THREE.Mesh>(null);
   useFrame((state) => {
     if (!beamRef.current) return;
-    const pulse = 0.18 + Math.sin(state.clock.elapsedTime * 3.0) * 0.07;
     const mat = beamRef.current.material as THREE.MeshBasicMaterial;
-    mat.opacity = pulse;
+    mat.opacity = 0.2 + Math.sin(state.clock.elapsedTime * 3.0) * 0.08;
   });
 
   return (
     <mesh
       ref={beamRef}
-      position={[LANDMARKS.riverDock.pierX, 9.5, LANDMARKS.riverDock.pierZEnd + 3.0]}
+      position={[LANDMARKS.riverDock.pierX, 11, LANDMARKS.riverDock.pierZEnd + 3.0]}
     >
-      <cylinderGeometry args={[0.45, 1.35, 19, 16, 1, true]} />
+      <cylinderGeometry args={[0.5, 1.5, 22, 16, 1, true]} />
       <meshBasicMaterial
         color="#4ade80"
         transparent
-        opacity={0.2}
+        opacity={0.22}
         depthWrite={false}
         side={THREE.DoubleSide}
       />
@@ -501,25 +614,21 @@ export default function ForestHub() {
   const pierLen = Math.abs(riverDock.pierZEnd - riverDock.pierZStart);
   const pierMidZ = (riverDock.pierZStart + riverDock.pierZEnd) / 2;
 
-  const bushGeo = useMemo(() => new THREE.IcosahedronGeometry(0.62, 0), []);
-  const boulderGeo = useMemo(() => new THREE.DodecahedronGeometry(0.68, 0), []);
-  const groundPBR = useGroundPBR(24, 34);
+  const groundPBR = useGroundPBR(60, 60);
   const cabinWood = useWoodPBR(2, 1);
   const pierWood = useWoodPBR(2, 5);
-  const boulderRock = useRockPBR(1, 1);
-
-  useEffect(() => {
-    return () => {
-      bushGeo.dispose();
-      boulderGeo.dispose();
-    };
-  }, [bushGeo, boulderGeo]);
 
   return (
     <group>
-      {/* Expansive forest valley ground with real 1K PBR mossy earth & twigs */}
-      <mesh position={[0, -0.5, -10]} receiveShadow>
-        <boxGeometry args={[280, 1.0, Math.abs(RIVER_SHORE_Z) + 190]} />
+      {/* Vast surrounding coastal ocean around The Forest-style peninsula */}
+      <mesh position={[0, FOREST_WATER_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[1800, 1800]} />
+        <meshStandardMaterial color="#185269" roughness={0.24} metalness={0.45} />
+      </mesh>
+
+      {/* Main island peninsula landmass with real 1K PBR forest ground */}
+      <mesh position={[0, -0.5, 10]} receiveShadow>
+        <cylinderGeometry args={[430, 445, 1.0, 42]} />
         <meshStandardMaterial
           color="#a4b89c"
           map={groundPBR.map}
@@ -530,34 +639,30 @@ export default function ForestHub() {
         />
       </mesh>
 
-      {/* Wide river vista along the north edge of the valley */}
-      <mesh
-        position={[0, FOREST_WATER_Y, RIVER_SHORE_Z - 65]}
-        rotation={[-Math.PI / 2, 0, 0]}
-      >
-        <planeGeometry args={[280, 130]} />
-        <meshStandardMaterial color="#1f5e75" roughness={0.22} metalness={0.4} />
-      </mesh>
-
-      {/* Continuous winding CatmullRomCurve3 gravel road */}
+      {/* Grand winding road + Forza Horizon glowing floating chevron guide */}
       <WindingRoadMesh />
+      <ForzaGuidePath />
 
-      {/* 1. Forest Drop Zone clearing pad */}
+      {/* Iconic Forest Island landmarks */}
+      <GeeseLakeAndSinkhole />
+      <ForestBridgeAndStream />
+
+      {/* 0% SW Coastal Drop Zone clearing pad */}
       <mesh
-        position={[dropZone.x, 0.035, dropZone.z]}
+        position={[dropZone.x, 0.04, dropZone.z]}
         rotation={[-Math.PI / 2, 0, 0]}
       >
         <circleGeometry args={[dropZone.radius, 28]} />
-        <meshStandardMaterial color="#9c8669" roughness={0.98} />
+        <meshStandardMaterial color="#b09c7b" roughness={0.98} />
       </mesh>
 
-      {/* 2. Boat Yard clearing + rustic cabin + glowing planning desk */}
+      {/* ~64% Boat Yard clearing + cabin + glowing desk */}
       <mesh
-        position={[boatYard.padX, 0.035, boatYard.padZ]}
+        position={[boatYard.padX, 0.04, boatYard.padZ]}
         rotation={[-Math.PI / 2, 0, 0]}
       >
         <circleGeometry args={[boatYard.padRadius, 28]} />
-        <meshStandardMaterial color="#947e62" roughness={0.98} />
+        <meshStandardMaterial color="#9c8666" roughness={0.98} />
       </mesh>
       <group position={boatYard.cabinPos}>
         <mesh position={[0, 1.65, 0]} castShadow receiveShadow>
@@ -580,7 +685,7 @@ export default function ForestHub() {
           <meshStandardMaterial
             color="#fde68a"
             emissive="#f59e0b"
-            emissiveIntensity={0.75}
+            emissiveIntensity={1.6}
           />
         </mesh>
         <mesh position={[-2.88, 2.85, 0]} rotation={[0, -Math.PI / 2, 0]}>
@@ -604,31 +709,31 @@ export default function ForestHub() {
           <boxGeometry args={[1.15, 1.1, 2.1]} />
           <meshStandardMaterial color="#8d5524" roughness={0.85} />
         </mesh>
-        <mesh position={[0, 0.045, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[1.85, 2.12, 28]} />
+        <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[2.0, 2.32, 28]} />
           <meshBasicMaterial
             color="#fbbf24"
             transparent
-            opacity={0.75}
+            opacity={0.82}
             depthWrite={false}
           />
         </mesh>
       </group>
 
-      {/* 3. Scenic Wooden Bridge over forest stream + Campfire Lookout pull-off */}
-      <ForestBridgeAndStream />
-      <LookoutCamp />
-
-      {/* 4. River Launch Dock parking clearing + wooden pier */}
+      {/* 100% River Launch Dock clearing + wooden pier + moored boat */}
       <mesh
-        position={[riverDock.parkingPos.x, 0.035, riverDock.parkingPos.z]}
+        position={[riverDock.parkingPos.x, 0.04, riverDock.parkingPos.z]}
         rotation={[-Math.PI / 2, 0, 0]}
       >
         <circleGeometry args={[riverDock.padRadius, 28]} />
-        <meshStandardMaterial color="#947e62" roughness={0.98} />
+        <meshStandardMaterial color="#9c8666" roughness={0.98} />
       </mesh>
       <group>
-        <mesh position={[riverDock.pierX, riverDock.pierY, pierMidZ]} castShadow receiveShadow>
+        <mesh
+          position={[riverDock.pierX, riverDock.pierY, pierMidZ]}
+          castShadow
+          receiveShadow
+        >
           <boxGeometry args={[riverDock.pierWidth, 0.24, pierLen]} />
           <meshStandardMaterial
             color="#c8a684"
@@ -639,42 +744,6 @@ export default function ForestHub() {
             roughness={0.85}
           />
         </mesh>
-        {([RIVER_SHORE_Z - 3, RIVER_SHORE_Z - 9, RIVER_SHORE_Z - 14.5] as const).map(
-          (pz) =>
-            ([-2.0, 2.0] as const).map((dx) => (
-              <mesh
-                key={`${pz}-${dx}`}
-                position={[riverDock.pierX + dx, -0.35, pz]}
-              >
-                <cylinderGeometry args={[0.18, 0.2, 1.85, 8]} />
-                <meshStandardMaterial color="#4a2e1b" roughness={0.95} />
-              </mesh>
-            ))
-        )}
-        {([-2.0, 2.0] as const).map((dx) => (
-          <group
-            key={dx}
-            position={[
-              riverDock.pierX + dx,
-              riverDock.pierY,
-              riverDock.pierZEnd + 0.7,
-            ]}
-          >
-            <mesh position={[0, 0.75, 0]}>
-              <cylinderGeometry args={[0.07, 0.08, 1.5, 8]} />
-              <meshStandardMaterial color="#3b2618" roughness={0.9} />
-            </mesh>
-            <mesh position={[0, 1.58, 0]}>
-              <sphereGeometry args={[0.16, 10, 10]} />
-              <meshStandardMaterial
-                color="#ffe0a3"
-                emissive={boatReadyAtDock ? "#4ade80" : "#ffb347"}
-                emissiveIntensity={2.2}
-              />
-            </mesh>
-          </group>
-        ))}
-
         {boatReadyAtDock && (
           <>
             <LaunchBeacon />
@@ -691,11 +760,11 @@ export default function ForestHub() {
               ]}
               rotation={[-Math.PI / 2, 0, 0]}
             >
-              <ringGeometry args={[1.45, 1.72, 28]} />
+              <ringGeometry args={[1.5, 1.82, 28]} />
               <meshBasicMaterial
                 color="#4ade80"
                 transparent
-                opacity={0.75}
+                opacity={0.8}
                 depthWrite={false}
               />
             </mesh>
@@ -703,35 +772,17 @@ export default function ForestHub() {
         )}
       </group>
 
-      {/* Directional wooden signposts (3D pointer arrows, zero missing glyphs) */}
+      {/* Signposts, fences, culled lampposts, boulders, ridges & spatially culled GLB forest! */}
       {SIGNPOSTS.map((sp) => (
         <RoadSign key={sp.id} spec={sp} />
       ))}
-
-      {/* Spline-aligned wooden road fences & cozy glowing lampposts */}
       {ROAD_FENCES.map((run) => (
         <WoodenFence key={run.id} run={run} />
       ))}
-      {HUB_LAMPS.map((lamp) => (
-        <RusticLamppost key={lamp.id} x={lamp.x} z={lamp.z} tint={lamp.tint} />
-      ))}
-
-      {/* Sightline-blocking rocky hills + 300+ instanced pines, bushes & boulders */}
+      <CulledLampposts />
       <ValleyHills />
-      <InstancedPineForest />
-      <InstancedPropsLayer
-        items={INSTANCED_BUSHES}
-        geometry={bushGeo}
-        color="#2d6338"
-        yFactor={0.4}
-      />
-      <InstancedPropsLayer
-        items={INSTANCED_BOULDERS}
-        geometry={boulderGeo}
-        color="#c8c6c2"
-        yFactor={0.34}
-        pbr={boulderRock}
-      />
+      <InstancedBoulders />
+      <CulledForestCells />
     </group>
   );
 }

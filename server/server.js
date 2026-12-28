@@ -121,7 +121,7 @@ function getOrCreateRoom(roomId) {
       boatState: cloneDefaultBoatState(),
       boatTransform: { x: 0, z: 0, rotY: 0, speed: 0 },
       carState: { driverId: null, passengerId: null },
-      carTransform: { x: 0, z: 140.5, rotY: 0, speed: 0, steerAngle: 0 },
+      carTransform: { x: -255, z: 304, rotY: 0.45, speed: 0, steerAngle: 0 },
     };
   }
   return rooms[roomId];
@@ -431,21 +431,21 @@ io.on("connection", (socket) => {
         room.boatState.boatReadyAtDock
       ) {
         room.carTransform = {
-          x: 52.0,
-          z: -20.0,
-          rotY: Math.PI,
+          x: 173.0,
+          z: 24.8,
+          rotY: 0,
           speed: 0,
           steerAngle: 0,
         };
         const playerIds = Object.keys(room.players);
         const spawns = {};
         playerIds.forEach((id, idx) => {
-          const zOffset = idx * 1.6;
+          const zOffset = idx * 1.8;
           spawns[id] = {
-            x: 55.2,
-            z: -16.5 + zOffset,
-            rotY: 0.45,
-            camYaw: 0.45,
+            x: 177.8,
+            z: 28.4 + zOffset,
+            rotY: 0.25,
+            camYaw: 0.25,
           };
           room.players[id].localX = spawns[id].x;
           room.players[id].localY = 0;
