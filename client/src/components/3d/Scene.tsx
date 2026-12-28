@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef } from "react";
 import { OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
 import type { ComponentRef } from "react";
 import * as THREE from "three";
 import { boatPhysics } from "../../store/boatInput";
@@ -13,10 +14,11 @@ import HubCar from "./hub/HubCar";
 import HubPlayer from "./hub/HubPlayer";
 import World from "./World";
 
-const HELM_CAM_Y = 2.38;
-const HELM_CAM_Z = 5.75;
-const HELM_LOOK_Y = 1.62;
-const HELM_LOOK_Z = -4.5;
+// Lower, closer water-level helm camera looking slightly upward so towering cliffs feel massive
+const HELM_CAM_Y = 2.02;
+const HELM_CAM_Z = 5.45;
+const HELM_LOOK_Y = 1.92;
+const HELM_LOOK_Z = -6.5;
 
 function CameraRig() {
   const gamePhase = useBoatStore((state) => state.gamePhase);
@@ -194,9 +196,24 @@ function ActiveSceneContent() {
 
 export default function Scene() {
   return (
-    <Canvas dpr={[1, 1.5]} camera={{ position: [0, 5.2, 34], fov: 50 }}>
-      <ActiveSceneContent />
+    <Canvas
+      shadows
+      dpr={[1, 1.5]}
+      gl={{
+        antialias: true,
+        toneMapping: THREE.ACESFilmicToneMapping,
+        toneMappingExposure: 1.05,
+      }}
+      camera={{ position: [0, 4.6, 32], fov: 46 }}
+    >
+      <Suspense fallback={null}>
+        <ActiveSceneContent />
+      </Suspense>
       <CameraRig />
+      <EffectComposer multisampling={0}>
+        <Bloom mipmapBlur luminanceThreshold={0.9} intensity={0.6} />
+        <Vignette eskil={false} offset={0.22} darkness={0.35} />
+      </EffectComposer>
     </Canvas>
   );
 }

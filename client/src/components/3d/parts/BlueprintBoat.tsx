@@ -26,7 +26,11 @@ import { audioManager } from "../../../audio/AudioManager";
 import { emitStatePatch } from "../../../network/socketClient";
 import { useBoatStore } from "../../../store/useBoatStore";
 import { useBuilderToolStore } from "../../../store/builderToolState";
-import { getCedarWoodTextures } from "../../../utils/woodTexture";
+import {
+  brightenWoodTint,
+  useWoodPBR,
+  WOOD_NORMAL_SCALE,
+} from "../../../hooks/usePBRTextures";
 import TrollingMotor from "./TrollingMotor";
 
 const STEAM_OFFSETS = [
@@ -120,6 +124,7 @@ function computeRoofVaults(blueprint: BoatBlueprint): RoofVault[] {
 }
 
 function BarrelVaultRoof({ vault }: { vault: RoofVault }) {
+  const roofWood = useWoodPBR(2, 2);
   const geometry = useMemo(() => {
     const hw = vault.width / 2;
     const shape = new THREE.Shape();
@@ -137,12 +142,19 @@ function BarrelVaultRoof({ vault }: { vault: RoofVault }) {
 
   return (
     <group position={[vault.centerX, vault.baseY, vault.minZ]}>
-      <mesh geometry={geometry}>
-        <meshStandardMaterial color="#4a3325" roughness={0.7} />
+      <mesh geometry={geometry} castShadow receiveShadow>
+        <meshStandardMaterial
+          color="#a88874"
+          map={roofWood.map}
+          normalMap={roofWood.normalMap}
+          normalScale={WOOD_NORMAL_SCALE}
+          roughnessMap={roofWood.roughnessMap}
+          roughness={0.85}
+        />
       </mesh>
       <mesh position={[0, -0.04, vault.depth / 2]}>
         <boxGeometry args={[vault.width, 0.08, vault.depth]} />
-        <meshStandardMaterial color="#3b2618" roughness={0.82} />
+        <meshStandardMaterial color="#3b2618" roughness={0.85} />
       </mesh>
     </group>
   );
@@ -388,7 +400,8 @@ function WallSpanMesh({
     emitStatePatch({ boatBlueprint: useBoatStore.getState().boatBlueprint });
   };
 
-  const woodTextures = useMemo(() => getCedarWoodTextures(), []);
+  const woodPBR = useWoodPBR(1, 1);
+  const tintedWood = useMemo(() => brightenWoodTint(woodColor), [woodColor]);
 
   return (
     <group position={groupPos} rotation={[0, rotY, 0]}>
@@ -398,12 +411,16 @@ function WallSpanMesh({
         onClick={handleWallClick}
         onPointerMove={handleWallPointerMove}
         onPointerUp={handleDragEnd}
+        castShadow
+        receiveShadow
       >
         <meshStandardMaterial
-          color={woodColor}
-          map={woodTextures.map}
-          roughnessMap={woodTextures.roughnessMap}
-          roughness={0.86}
+          color={tintedWood}
+          map={woodPBR.map}
+          normalMap={woodPBR.normalMap}
+          normalScale={WOOD_NORMAL_SCALE}
+          roughnessMap={woodPBR.roughnessMap}
+          roughness={0.85}
         />
       </mesh>
 
@@ -990,7 +1007,8 @@ export default function BlueprintBoat({
   const timeOfDay = useBoatStore((state) => state.timeOfDay);
   const isDraggingWindow = useBuilderToolStore((state) => state.isDraggingWindow);
   const setDraggingWindow = useBuilderToolStore((state) => state.setDraggingWindow);
-  const woodTextures = useMemo(() => getCedarWoodTextures(), []);
+  const woodPBR = useWoodPBR(1, 1);
+  const tintedWood = useMemo(() => brightenWoodTint(blueprint.woodColor), [blueprint.woodColor]);
 
   // Release window drag safely even if pointer is released outside the wall mesh
   useEffect(() => {
@@ -1081,7 +1099,7 @@ export default function BlueprintBoat({
       {/* Dynamic twin pontoons spanning any expanded width & length */}
       {([bounds.leftPontoonX, bounds.rightPontoonX] as const).map((px, i) => (
         <group key={i} position={[px, 0.05, bounds.centerZ]}>
-          <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <mesh rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.34, 0.34, bounds.length, 22]} />
             <meshStandardMaterial color="#2b2d30" metalness={0.35} roughness={0.55} />
           </mesh>
@@ -1099,22 +1117,31 @@ export default function BlueprintBoat({
       {entries.map(({ key, cy, cx, cz, tile }) => (
         <group key={key}>
           {tile.floor && (
-            <mesh position={[cx, cy - 0.08, cz]}>
+            <mesh position={[cx, cy - 0.08, cz]} castShadow receiveShadow>
               <boxGeometry args={[TILE_SIZE, 0.16, TILE_SIZE]} />
               <meshStandardMaterial
-                color={woodColor}
-                map={woodTextures.map}
-                roughnessMap={woodTextures.roughnessMap}
-                roughness={0.84}
+                color={tintedWood}
+                map={woodPBR.map}
+                normalMap={woodPBR.normalMap}
+                normalScale={WOOD_NORMAL_SCALE}
+                roughnessMap={woodPBR.roughnessMap}
+                roughness={0.85}
               />
             </mesh>
           )}
 
           {normalizeRoof(tile.roof) === "flat" && (
             <group position={[cx, cy + FLOOR_HEIGHT, cz]}>
-              <mesh position={[0, 0.055, 0]}>
+              <mesh position={[0, 0.055, 0]} castShadow receiveShadow>
                 <boxGeometry args={[TILE_SIZE + 0.14, 0.11, TILE_SIZE + 0.14]} />
-                <meshStandardMaterial color="#4a3325" roughness={0.74} />
+                <meshStandardMaterial
+                  color="#a88874"
+                  map={woodPBR.map}
+                  normalMap={woodPBR.normalMap}
+                  normalScale={WOOD_NORMAL_SCALE}
+                  roughnessMap={woodPBR.roughnessMap}
+                  roughness={0.85}
+                />
               </mesh>
               <mesh position={[0, -0.02, 0]}>
                 <boxGeometry args={[TILE_SIZE + 0.16, 0.04, TILE_SIZE + 0.16]} />

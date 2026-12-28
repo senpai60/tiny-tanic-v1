@@ -32,14 +32,109 @@ import BuilderGrid from "./parts/BuilderGrid";
 import Character from "./parts/Character";
 import RemotePlayers from "./parts/RemotePlayers";
 
-const MAX_FORWARD_SPEED = 8.5;
-const ACCELERATION = 5.5;
-const BRAKE_DECEL = 7.5;
-const WATER_DRAG = 1.15;
-const MAX_TURN_RATE = 1.15;
+// Calm, heavy, realistic houseboat handling (~45% slower top speed, ~2.5s ramp, smooth glide)
+const MAX_FORWARD_SPEED = 4.65;
+const ACCELERATION = 2.15;
+const BRAKE_DECEL = 3.2;
+const WATER_DRAG = 0.58;
+const MAX_TURN_RATE = 0.85;
 const BOAT_SEND_INTERVAL_MS = 50; // ~20Hz outgoing sync
-const AUTO_TURN_DURATION = 1.75;
-const AUTO_TURN_SPEED = 3.6;
+const AUTO_TURN_DURATION = 2.0;
+const AUTO_TURN_SPEED = 2.6;
+
+const WAKE_COUNT = 26;
+
+/**
+ * Pool of soft white foaming water wake puffs emitted behind the pontoons & propeller
+ * whenever the boat moves (zero React re-renders, zero per-frame allocations).
+ */
+function WakeTrail() {
+  const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const spawnIdxRef = useRef(0);
+  const timerRef = useRef(0);
+  const particlesRef = useRef(
+    Array.from({ length: WAKE_COUNT }, () => ({
+      active: false,
+      x: 0,
+      z: 0,
+      age: 0,
+      life: 1.8,
+      baseScale: 0.35,
+    }))
+  );
+
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const speed = boatPhysics.speed;
+    const pool = particlesRef.current;
+
+    if (speed > 0.3) {
+      timerRef.current += dt;
+      const interval = Math.max(0.08, 0.22 - (speed / MAX_FORWARD_SPEED) * 0.12);
+      if (timerRef.current >= interval) {
+        timerRef.current = 0;
+        // Alternate left pontoon, right pontoon, and central propeller foam!
+        const lane = spawnIdxRef.current % 3;
+        const p = pool[spawnIdxRef.current % WAKE_COUNT];
+        p.active = true;
+        p.x = lane === 0 ? -1.45 : lane === 1 ? 1.45 : 0;
+        p.z = lane === 2 ? 3.55 : 3.25;
+        p.age = 0;
+        p.life = lane === 2 ? 1.7 : 2.1;
+        p.baseScale = lane === 2 ? 0.32 : 0.44;
+        spawnIdxRef.current++;
+      }
+    }
+
+    for (let i = 0; i < WAKE_COUNT; i++) {
+      const m = meshRefs.current[i];
+      const p = pool[i];
+      if (!m) continue;
+      if (!p.active) {
+        m.visible = false;
+        continue;
+      }
+      p.age += dt;
+      if (p.age >= p.life) {
+        p.active = false;
+        m.visible = false;
+        continue;
+      }
+      // Drift backward behind the moving boat & expand softly
+      p.z += Math.max(0.9, speed * 0.92) * dt;
+      p.x += Math.sign(p.x) * 0.22 * dt;
+      const k = p.age / p.life;
+      m.visible = true;
+      m.position.set(p.x, 0.035, p.z);
+      m.scale.setScalar(p.baseScale + k * 1.45);
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.sin(k * Math.PI) * 0.34 * Math.min(1, speed / 2.2 + 0.25);
+    }
+  });
+
+  return (
+    <group>
+      {Array.from({ length: WAKE_COUNT }).map((_, i) => (
+        <mesh
+          key={i}
+          ref={(el) => {
+            meshRefs.current[i] = el;
+          }}
+          visible={false}
+          rotation={[-Math.PI / 2, 0, 0]}
+        >
+          <ringGeometry args={[0.35, 0.85, 14]} />
+          <meshBasicMaterial
+            color="#f0f9ff"
+            transparent
+            opacity={0}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}
 
 export default function Boat() {
   const driveGroupRef = useRef<THREE.Group>(null);
@@ -151,7 +246,7 @@ export default function Boat() {
   }, []);
 
   // Unclamped 360° free-roam physics + river chunk bounds + multiplayer interpolation
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const store = useBoatStore.getState();
     const mp = useMultiplayerStore.getState();
@@ -452,20 +547,24 @@ export default function Boat() {
 
     const group = driveGroupRef.current;
     if (group) {
+      const waveT = state.clock.elapsedTime;
+      const gentlePitch = Math.sin(waveT * 1.1) * 0.014;
+      const gentleRoll = Math.cos(waveT * 0.85) * 0.018;
       group.rotation.order = "YXZ";
       group.position.set(0, 0, 0);
       group.rotation.y = boatPhysics.yaw;
-      group.rotation.z = boatPhysics.roll;
-      group.rotation.x = boatPhysics.pitch;
+      group.rotation.z = boatPhysics.roll + gentleRoll;
+      group.rotation.x = boatPhysics.pitch + gentlePitch;
     }
   });
 
   return (
     <group ref={driveGroupRef}>
+      <WakeTrail />
       <Float
-        speed={2}
-        rotationIntensity={0.08}
-        floatIntensity={0.18}
+        speed={1.4}
+        rotationIntensity={0.05}
+        floatIntensity={0.14}
         floatingRange={[-0.03, 0.03]}
       >
         <group>

@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useRef } from "react";
+import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import type { ReactNode } from "react";
 import * as THREE from "three";
-import { useFrame } from "@react-three/fiber";
-import { Stars } from "@react-three/drei";
+import { useFrame, useThree } from "@react-three/fiber";
+import { Environment, Stars } from "@react-three/drei";
+import { Water } from "three/examples/jsm/objects/Water.js";
 import { getChunksForRoute } from "../../config/chunksConfig";
 import type {
   BuoyConfig,
+  ChunkBridge,
   ChunkDock,
+  ChunkDriftwood,
   ChunkRock,
+  ChunkRockArch,
   ChunkTree,
   ChunkWaterfall,
   RiverChunkConfig,
@@ -15,6 +20,26 @@ import type {
 import { boatPhysics } from "../../store/boatInput";
 import { useBoatStore } from "../../store/useBoatStore";
 import type { TimeOfDay, WorldMap } from "../../store/useBoatStore";
+import { createSeamlessWaterNormalMap } from "../../utils/waterNormalTexture";
+import {
+  ROCK_NORMAL_SCALE,
+  useRockPBR,
+  useWoodPBR,
+  WOOD_NORMAL_SCALE,
+} from "../../hooks/usePBRTextures";
+
+class EnvErrorBoundary extends Component<
+  { children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 interface TimePreset {
   bg: string;
@@ -24,6 +49,9 @@ interface TimePreset {
   lightPos: [number, number, number];
   lightIntensity: number;
   lightColor: string;
+  sunColor: string;
+  envPreset: "park" | "sunset" | "night";
+  envIntensity: number;
   fogRange: { hub: [number, number]; builder: [number, number]; river: [number, number] };
 }
 
@@ -32,31 +60,58 @@ const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
     bg: "#c7e2f5",
     skyTop: "#4f9fd6",
     fog: "#c7e2f5",
-    ambient: 0.72,
-    lightPos: [10, 12, 6],
-    lightIntensity: 1.5,
+    ambient: 0.62,
+    lightPos: [28, 36, 18],
+    lightIntensity: 1.65,
     lightColor: "#fff8e7",
-    fogRange: { hub: [44, 148], builder: [18, 68], river: [14, 52] },
+    sunColor: "#fff4d6",
+    envPreset: "park",
+    envIntensity: 0.65,
+    fogRange: { hub: [44, 148], builder: [18, 68], river: [18, 105] },
   },
   sunset: {
     bg: "#a87e75",
     skyTop: "#283044",
     fog: "#a87e75",
-    ambient: 0.46,
-    lightPos: [14, 3, -10],
-    lightIntensity: 1.85,
+    ambient: 0.42,
+    lightPos: [32, 16, -24],
+    lightIntensity: 1.9,
     lightColor: "#ff9f5a",
-    fogRange: { hub: [42, 142], builder: [18, 66], river: [12, 48] },
+    sunColor: "#ffb066",
+    envPreset: "sunset",
+    envIntensity: 0.58,
+    fogRange: { hub: [42, 142], builder: [18, 66], river: [16, 98] },
   },
   night: {
     bg: "#091121",
     skyTop: "#03060e",
     fog: "#091121",
-    ambient: 0.25,
-    lightPos: [-8, 10, -6],
-    lightIntensity: 0.5,
-    lightColor: "#94a3b8",
-    fogRange: { hub: [38, 132], builder: [16, 62], river: [10, 44] },
+    ambient: 0.24,
+    lightPos: [-20, 28, -16],
+    lightIntensity: 0.55,
+    lightColor: "#93c5fd",
+    sunColor: "#93c5fd",
+    envPreset: "night",
+    envIntensity: 0.3,
+    fogRange: { hub: [38, 132], builder: [16, 62], river: [14, 88] },
+  },
+};
+
+const WATER_COLORS: Record<WorldMap, Record<TimeOfDay, string>> = {
+  canyon: {
+    day: "#165c78",
+    sunset: "#163b4f",
+    night: "#05111d",
+  },
+  waterfall: {
+    day: "#14758a",
+    sunset: "#134252",
+    night: "#05131c",
+  },
+  night_lake: {
+    day: "#124163",
+    sunset: "#132940",
+    night: "#040d1a",
   },
 };
 
@@ -93,53 +148,54 @@ function SkyDome({ topColor, horizonColor }: { topColor: string; horizonColor: s
     [topColor, horizonColor]
   );
 
-  useEffect(() => {
-    return () => {
-      material.dispose();
-    };
-  }, [material]);
+  useEffect(() => () => material.dispose(), [material]);
 
   return (
-    <mesh material={material} scale={[160, 160, 160]}>
+    <mesh material={material} scale={[220, 220, 220]}>
       <sphereGeometry args={[1, 24, 16]} />
     </mesh>
   );
 }
 
-const WATER_COLORS: Record<WorldMap, Record<TimeOfDay, string>> = {
-  canyon: {
-    day: "#1e6f8c",
-    sunset: "#244e63",
-    night: "#091826",
-  },
-  waterfall: {
-    day: "#1a8fa3",
-    sunset: "#1d5b6e",
-    night: "#081c24",
-  },
-  night_lake: {
-    day: "#184e77",
-    sunset: "#1a3552",
-    night: "#071426",
-  },
-};
+/**
+ * Layered distant mountain silhouettes around the horizon for massive Firewatch-like scale.
+ */
+function DistantMountains({ color }: { color: string }) {
+  const peaks = useMemo(
+    () =>
+      Array.from({ length: 16 }, (_, i) => {
+        const angle = (i / 16) * Math.PI * 2;
+        const r = 135 + (i % 3) * 14;
+        return {
+          x: Math.sin(angle) * r,
+          z: Math.cos(angle) * r,
+          sx: 28 + (i % 4) * 9,
+          sy: 34 + (i % 5) * 12,
+          sz: 24 + (i % 3) * 8,
+          rotY: i * 0.7,
+        };
+      }),
+    []
+  );
 
-interface RockSpec {
-  position: [number, number, number];
-  scale: [number, number, number];
-  rotation?: [number, number, number];
-  color: string;
-  seed: number;
-  detail?: number;
+  return (
+    <group>
+      {peaks.map((pk, i) => (
+        <mesh
+          key={i}
+          position={[pk.x, pk.sy * 0.35 - 4, pk.z]}
+          scale={[pk.sx, pk.sy, pk.sz]}
+          rotation={[0, pk.rotY, 0]}
+        >
+          <coneGeometry args={[1, 1.35, 5]} />
+          <meshStandardMaterial color={color} roughness={1} flatShading />
+        </mesh>
+      ))}
+    </group>
+  );
 }
 
-interface TreeSpec {
-  position: [number, number, number];
-  scale?: number;
-  rotationY?: number;
-}
-
-// Deterministic hash so every vertex sharing a corner gets the exact same offset (no cracks)
+// Deterministic hash so adjacent cliff faces displace identically without cracks
 function hash3(x: number, y: number, z: number, seed: number): number {
   const h = Math.sin(x * 127.1 + y * 311.7 + z * 74.7 + seed * 19.19) * 43758.5453;
   return (h - Math.floor(h)) * 2 - 1;
@@ -160,14 +216,14 @@ function createJaggedRockGeometry(
     const y = pos.getY(i);
     const z = pos.getZ(i);
 
-    // Quantize key so co-located vertices from adjacent triangles displace identically
     const qx = Math.round(x * 1000) / 1000;
     const qy = Math.round(y * 1000) / 1000;
     const qz = Math.round(z * 1000) / 1000;
 
-    const jitter = 0.78 + (hash3(qx, qy, qz, seed) * 0.5 + 0.5) * 0.44;
-    // Slight horizontal shelf flattening near the top for natural cliff ledges
-    const ny = y > 0.55 ? 0.55 + (y - 0.55) * 0.5 : y;
+    // Multi-layered strata ledges + rugged vertical canyon silhouettes
+    const strata = Math.sin(y * 6.5 + seed) * 0.08;
+    const jitter = 0.8 + (hash3(qx, qy, qz, seed) * 0.5 + 0.5) * 0.42 + strata;
+    const ny = y > 0.58 ? 0.58 + (y - 0.58) * 0.45 : y;
 
     pos.setXYZ(i, x * jitter * scale[0], ny * jitter * scale[1], z * jitter * scale[2]);
   }
@@ -183,47 +239,226 @@ function JaggedRock({
   color,
   seed,
   detail = 1,
-}: RockSpec) {
+}: {
+  position: [number, number, number];
+  scale: [number, number, number];
+  rotation?: [number, number, number];
+  color: string;
+  seed: number;
+  detail?: number;
+}) {
+  const rockPBR = useRockPBR(2, 2);
   const geometry = useMemo(
     () => createJaggedRockGeometry(scale, seed, detail),
     [scale, seed, detail]
   );
 
-  useEffect(() => {
-    return () => {
-      geometry.dispose();
-    };
-  }, [geometry]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
 
   return (
-    <mesh position={position} rotation={rotation} geometry={geometry}>
-      <meshStandardMaterial color={color} roughness={0.95} flatShading />
+    <mesh position={position} rotation={rotation} geometry={geometry} castShadow receiveShadow>
+      <meshStandardMaterial
+        color={color}
+        map={rockPBR.map}
+        normalMap={rockPBR.normalMap}
+        normalScale={ROCK_NORMAL_SCALE}
+        roughnessMap={rockPBR.roughnessMap}
+        roughness={0.95}
+      />
     </mesh>
   );
 }
 
-function PineTree({ position, scale = 1, rotationY = 0 }: TreeSpec) {
+function PineTree({
+  position,
+  scale = 1,
+  rotationY = 0,
+}: {
+  position: [number, number, number];
+  scale?: number;
+  rotationY?: number;
+}) {
   return (
     <group position={position} scale={scale} rotation={[0, rotationY, 0]}>
-      {/* Trunk */}
-      <mesh position={[0, 0.45, 0]}>
+      <mesh position={[0, 0.45, 0]} castShadow>
         <cylinderGeometry args={[0.14, 0.2, 0.9, 6]} />
         <meshStandardMaterial color="#4a3222" roughness={0.95} flatShading />
       </mesh>
-      {/* Stacked low-poly pine cones */}
-      <mesh position={[0, 1.45, 0]}>
+      <mesh position={[0, 1.45, 0]} castShadow>
         <coneGeometry args={[1.05, 1.8, 6]} />
         <meshStandardMaterial color="#1f4d2e" roughness={0.9} flatShading />
       </mesh>
-      <mesh position={[0, 2.35, 0]}>
+      <mesh position={[0, 2.35, 0]} castShadow>
         <coneGeometry args={[0.82, 1.55, 6]} />
         <meshStandardMaterial color="#28613a" roughness={0.9} flatShading />
       </mesh>
-      <mesh position={[0, 3.1, 0]}>
+      <mesh position={[0, 3.1, 0]} castShadow>
         <coneGeometry args={[0.56, 1.3, 6]} />
         <meshStandardMaterial color="#337346" roughness={0.9} flatShading />
       </mesh>
     </group>
+  );
+}
+
+function OverheadTimberBridge({ bridge }: { bridge: ChunkBridge }) {
+  const { z, height, span } = bridge;
+  const bridgeWood = useWoodPBR(6, 1);
+  return (
+    <group position={[0, height, z]}>
+      {/* Main wooden bridge span overhead */}
+      <mesh castShadow receiveShadow>
+        <boxGeometry args={[span + 6, 0.9, 4.2]} />
+        <meshStandardMaterial
+          color="#b8987c"
+          map={bridgeWood.map}
+          normalMap={bridgeWood.normalMap}
+          normalScale={WOOD_NORMAL_SCALE}
+          roughnessMap={bridgeWood.roughnessMap}
+          roughness={0.85}
+        />
+      </mesh>
+      {/* Side guardrails */}
+      {([-1.95, 1.95] as const).map((dz) => (
+        <mesh key={dz} position={[0, 1.15, dz]}>
+          <boxGeometry args={[span + 6, 0.26, 0.22]} />
+          <meshStandardMaterial color="#3b2618" roughness={0.92} />
+        </mesh>
+      ))}
+      {/* Trestle vertical support piers flanking the channel */}
+      {([-span * 0.42, span * 0.42] as const).map((px) =>
+        ([-1.5, 1.5] as const).map((dz) => (
+          <mesh key={`${px}-${dz}`} position={[px, -height / 2, dz]} castShadow>
+            <boxGeometry args={[0.9, height + 1.5, 0.9]} />
+            <meshStandardMaterial color="#3b2618" roughness={0.94} />
+          </mesh>
+        ))
+      )}
+      {/* Diagonal cross-bracing */}
+      {([-span * 0.42, span * 0.42] as const).map((px) => (
+        <mesh
+          key={`br-${px}`}
+          position={[px > 0 ? px - 2.6 : px + 2.6, -2.8, 0]}
+          rotation={[0, 0, px > 0 ? -0.68 : 0.68]}
+        >
+          <boxGeometry args={[0.55, 7.8, 2.8]} />
+          <meshStandardMaterial color="#4a2e1b" roughness={0.92} />
+        </mesh>
+      ))}
+      {/* Warm hanging bridge lanterns */}
+      {([-6, 0, 6] as const).map((lx) => (
+        <group key={lx} position={[lx, -1.2, 2.15]}>
+          <mesh>
+            <sphereGeometry args={[0.24, 10, 10]} />
+            <meshStandardMaterial
+              color="#fff3c4"
+              emissive="#fbbf24"
+              emissiveIntensity={2.6}
+            />
+          </mesh>
+          <pointLight color="#fbbf24" intensity={10} distance={22} decay={2} />
+        </group>
+      ))}
+    </group>
+  );
+}
+
+function CanyonRockArch({ arch }: { arch: ChunkRockArch }) {
+  const { z, height, span, color } = arch;
+  const archRock = useRockPBR(3, 2);
+  return (
+    <group position={[0, 0, z]}>
+      {/* Massive curved stone arch spanning high over the river */}
+      <mesh position={[0, 0, 0]} rotation={[0, 0, 0]} castShadow receiveShadow>
+        <torusGeometry args={[span * 0.56, 3.8, 7, 16, Math.PI]} />
+        <meshStandardMaterial
+          color={color}
+          map={archRock.map}
+          normalMap={archRock.normalMap}
+          normalScale={ROCK_NORMAL_SCALE}
+          roughnessMap={archRock.roughnessMap}
+          roughness={0.96}
+        />
+      </mesh>
+      {/* Heavy pillar buttresses grounding the arch into both riverbanks */}
+      {([-1, 1] as const).map((side) => (
+        <mesh
+          key={side}
+          position={[side * (span * 0.56), height * 0.14, 0]}
+          scale={[5.2, height * 0.36, 5.2]}
+          castShadow
+          receiveShadow
+        >
+          <dodecahedronGeometry args={[1, 0]} />
+          <meshStandardMaterial
+            color={color}
+            map={archRock.map}
+            normalMap={archRock.normalMap}
+            normalScale={ROCK_NORMAL_SCALE}
+            roughnessMap={archRock.roughnessMap}
+            roughness={0.96}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function DriftwoodLogs({ logs }: { logs: ChunkDriftwood[] }) {
+  return (
+    <group>
+      {logs.map((log) => (
+        <mesh
+          key={log.id}
+          position={log.position}
+          rotation={[0, log.rotY, Math.PI / 2]}
+          castShadow
+          receiveShadow
+        >
+          <cylinderGeometry args={[0.26, 0.34, log.length, 7]} />
+          <meshStandardMaterial color="#5c4632" roughness={0.95} flatShading />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function InstancedReeds({
+  zStart,
+  zEnd,
+  halfWidth,
+  count,
+}: {
+  zStart: number;
+  zEnd: number;
+  halfWidth: number;
+  count: number;
+}) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const r1 = (Math.sin(i * 19.3 + zStart) * 0.5 + 0.5);
+      const r2 = (Math.cos(i * 27.1 + zEnd) * 0.5 + 0.5);
+      const x = side * (halfWidth + 0.4 + r1 * 2.2);
+      const z = zStart + (zEnd - zStart) * (i / count);
+      const h = 0.7 + r2 * 1.1;
+      dummy.position.set(x, h * 0.45, z);
+      dummy.rotation.set((r1 - 0.5) * 0.25, r2 * Math.PI, (r2 - 0.5) * 0.25);
+      dummy.scale.set(0.14, h, 0.14);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [zStart, zEnd, halfWidth, count]);
+
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, count]}>
+      <coneGeometry args={[0.6, 1.5, 4]} />
+      <meshStandardMaterial color="#3b5e35" roughness={0.95} flatShading />
+    </instancedMesh>
   );
 }
 
@@ -232,6 +467,7 @@ function WoodenDock({ dock }: { dock: ChunkDock }) {
   const { width, length, hasCamp } = dock;
   const pileOffsetX = width / 2 - 0.35;
   const pileOffsetZ = length / 2 - 0.3;
+  const dockWood = useWoodPBR(2, 1);
   const flameRef = useRef<THREE.Mesh>(null);
 
   useFrame((state) => {
@@ -242,12 +478,17 @@ function WoodenDock({ dock }: { dock: ChunkDock }) {
 
   return (
     <group position={[x, 0, z]}>
-      {/* Wooden dock deck */}
-      <mesh position={[0, y, 0]}>
+      <mesh position={[0, y, 0]} castShadow receiveShadow>
         <boxGeometry args={[width, 0.14, length]} />
-        <meshStandardMaterial color="#7c5233" roughness={0.85} />
+        <meshStandardMaterial
+          color="#c8a684"
+          map={dockWood.map}
+          normalMap={dockWood.normalMap}
+          normalScale={WOOD_NORMAL_SCALE}
+          roughnessMap={dockWood.roughnessMap}
+          roughness={0.85}
+        />
       </mesh>
-      {/* Side edge trim beams */}
       <mesh position={[0, y + 0.04, length / 2 - 0.08]}>
         <boxGeometry args={[width, 0.12, 0.16]} />
         <meshStandardMaterial color="#5c3a21" roughness={0.88} />
@@ -256,7 +497,6 @@ function WoodenDock({ dock }: { dock: ChunkDock }) {
         <boxGeometry args={[width, 0.12, 0.16]} />
         <meshStandardMaterial color="#5c3a21" roughness={0.88} />
       </mesh>
-      {/* Support pilings firmly anchored underwater */}
       {(
         [
           [-pileOffsetX, -pileOffsetZ],
@@ -267,90 +507,63 @@ function WoodenDock({ dock }: { dock: ChunkDock }) {
           [pileOffsetX, pileOffsetZ],
         ] as const
       ).map(([px, pz], i) => (
-        <mesh key={i} position={[px, 0.1, pz]}>
-          <cylinderGeometry args={[0.14, 0.16, 1.5, 8]} />
+        <mesh key={i} position={[px, 0.1, pz]} castShadow>
+          <cylinderGeometry args={[0.14, 0.16, 1.6, 8]} />
           <meshStandardMaterial color="#4a2e1b" roughness={0.95} flatShading />
         </mesh>
       ))}
-      {/* Dock lantern post */}
-      <mesh position={[width / 2 - 0.25, y + 0.65, length / 2 - 0.25]}>
+      <mesh position={[width / 2 - 0.25, y + 0.65, length / 2 - 0.25]} castShadow>
         <cylinderGeometry args={[0.05, 0.06, 1.3, 6]} />
         <meshStandardMaterial color="#3b2618" roughness={0.9} />
       </mesh>
       <mesh position={[width / 2 - 0.25, y + 1.32, length / 2 - 0.25]}>
-        <sphereGeometry args={[0.13, 10, 10]} />
+        <sphereGeometry args={[0.15, 10, 10]} />
         <meshStandardMaterial
           color="#ffe0a3"
           emissive="#ffb347"
-          emissiveIntensity={2.2}
+          emissiveIntensity={2.8}
         />
       </mesh>
       <pointLight
         position={[width / 2 - 0.25, y + 1.32, length / 2 - 0.25]}
         color="#ffb347"
-        intensity={10}
-        distance={10}
+        intensity={12}
+        distance={14}
         decay={2}
       />
-      {/* Warm flickering lantern reflection pool on the river surface */}
-      <mesh position={[width / 2 + 0.35, 0.03, length / 2 + 0.65]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[1.6, 20]} />
-        <meshBasicMaterial
-          color="#fbbf24"
-          transparent
-          opacity={0.14}
-          depthWrite={false}
-        />
-      </mesh>
 
-      {/* Optional cozy camp on the adjacent island shelf */}
       {hasCamp && (
-        <group position={[-5.2, 1.55, 0.5]}>
-          {/* Campfire water shimmer toward the river channel */}
-          <mesh position={[7.4, -1.52, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <circleGeometry args={[2.8, 22]} />
-            <meshBasicMaterial
-              color="#fb923c"
-              transparent
-              opacity={0.12}
-              depthWrite={false}
-            />
-          </mesh>
-          {/* Campfire stone ring */}
+        <group position={[dock.side === "left" ? -5.8 : 5.8, 1.55, 0.5]}>
           <mesh position={[0, 0.08, 0]}>
-            <torusGeometry args={[0.55, 0.12, 6, 10]} />
+            <torusGeometry args={[0.6, 0.13, 6, 10]} />
             <meshStandardMaterial color="#57534e" roughness={0.95} flatShading />
           </mesh>
-          {/* Crossed logs */}
           <mesh position={[0, 0.16, 0]} rotation={[0, 0.4, Math.PI / 2]}>
-            <cylinderGeometry args={[0.08, 0.09, 0.85, 6]} />
+            <cylinderGeometry args={[0.08, 0.09, 0.9, 6]} />
             <meshStandardMaterial color="#4a2e1b" roughness={0.95} />
           </mesh>
           <mesh position={[0, 0.16, 0]} rotation={[0, -0.7, Math.PI / 2]}>
-            <cylinderGeometry args={[0.08, 0.09, 0.85, 6]} />
+            <cylinderGeometry args={[0.08, 0.09, 0.9, 6]} />
             <meshStandardMaterial color="#3b2416" roughness={0.95} />
           </mesh>
-          {/* Flickering campfire flame */}
-          <mesh ref={flameRef} position={[0, 0.48, 0]}>
-            <coneGeometry args={[0.28, 0.72, 6]} />
+          <mesh ref={flameRef} position={[0, 0.52, 0]}>
+            <coneGeometry args={[0.32, 0.82, 6]} />
             <meshStandardMaterial
               color="#fdba74"
               emissive="#f97316"
-              emissiveIntensity={2.8}
+              emissiveIntensity={3.4}
               flatShading
             />
           </mesh>
           <pointLight
-            position={[0, 0.8, 0]}
+            position={[0, 0.9, 0]}
             color="#ff9f43"
-            intensity={16}
-            distance={14}
+            intensity={20}
+            distance={18}
             decay={2}
           />
-
-          {/* Cozy low-poly A-frame tent */}
-          <mesh position={[-1.8, 0.75, -2.6]} rotation={[0, 0.4, 0]}>
-            <coneGeometry args={[1.45, 1.65, 4]} />
+          <mesh position={[dock.side === "left" ? -2.0 : 2.0, 0.85, -2.8]} rotation={[0, 0.4, 0]} castShadow>
+            <coneGeometry args={[1.6, 1.85, 4]} />
             <meshStandardMaterial color="#d97706" roughness={0.92} flatShading />
           </mesh>
         </group>
@@ -359,60 +572,81 @@ function WoodenDock({ dock }: { dock: ChunkDock }) {
   );
 }
 
+/**
+ * Giant cascading waterfall with animated shimmer + rising mist spray particles at the base!
+ */
 function CoveWaterfall({ waterfall }: { waterfall: ChunkWaterfall }) {
-  const mistRef = useRef<THREE.Mesh>(null);
   const ribbonMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const mistRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const mistCount = waterfall.mistCount ?? 16;
+
+  const mistSeeds = useMemo(
+    () =>
+      Array.from({ length: mistCount }, (_, i) => ({
+        x: ((i / Math.max(1, mistCount - 1)) - 0.5) * waterfall.width * 1.15,
+        phase: (i * 0.37) % 1,
+        speed: 0.25 + (i % 4) * 0.08,
+      })),
+    [mistCount, waterfall.width]
+  );
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;
-    if (mistRef.current) {
-      const pulse = 0.96 + Math.sin(t * 2.1) * 0.08;
-      mistRef.current.scale.set(pulse, 1, pulse);
-    }
     if (ribbonMatRef.current) {
-      ribbonMatRef.current.emissiveIntensity = 0.25 + Math.sin(t * 5.2) * 0.08;
+      ribbonMatRef.current.emissiveIntensity = 0.42 + Math.sin(t * 5.2) * 0.14;
+    }
+    for (let i = 0; i < mistSeeds.length; i++) {
+      const m = mistRefs.current[i];
+      const s = mistSeeds[i];
+      if (!m) continue;
+      const p = (t * s.speed + s.phase) % 1;
+      m.position.set(
+        s.x + Math.sin(t * 0.8 + i) * 0.9,
+        0.5 + p * 7.2,
+        1.8 + p * 3.8
+      );
+      m.scale.setScalar(1.4 + p * 2.8);
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.sin(p * Math.PI) * 0.34;
     }
   });
 
   const [x, y, z] = waterfall.position;
   return (
     <group position={[x, 0, z]}>
-      {/* Shimmering cascading water ribbon */}
       <mesh position={[0, y, 0]}>
         <planeGeometry args={[waterfall.width, waterfall.height]} />
         <meshStandardMaterial
           ref={ribbonMatRef}
-          color="#bae6fd"
+          color="#e0f2fe"
           emissive="#7dd3fc"
-          emissiveIntensity={0.28}
-          roughness={0.2}
+          emissiveIntensity={0.45}
+          roughness={0.18}
           metalness={0.1}
           transparent
-          opacity={0.78}
+          opacity={0.82}
         />
       </mesh>
-      {/* White foam strip along the bottom splash line */}
-      <mesh ref={mistRef} position={[0, 0.12, 1.4]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[waterfall.width * 0.72, 18]} />
-        <meshStandardMaterial
-          color="#f0f9ff"
-          roughness={1}
-          transparent
-          opacity={0.45}
-          depthWrite={false}
-        />
-      </mesh>
+      {/* Rising mist spray puffs billowing at the waterfall plunge pool */}
+      {mistSeeds.map((_, i) => (
+        <mesh
+          key={i}
+          ref={(el) => {
+            mistRefs.current[i] = el;
+          }}
+        >
+          <sphereGeometry args={[1.0, 8, 8]} />
+          <meshBasicMaterial
+            color="#f0f9ff"
+            transparent
+            opacity={0.2}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
     </group>
   );
 }
-
-const FIREFLY_SEEDS = Array.from({ length: 18 }, (_, i) => ({
-  x: Math.sin(i * 4.13) * 10.5,
-  y: 1.1 + ((i * 0.73) % 3.2),
-  z: -((i * 3.17) % 50),
-  phase: i * 1.1,
-  speed: 0.7 + (i % 4) * 0.25,
-}));
 
 function SupplyDropCrate({ drop }: { drop: SupplyDropConfig }) {
   const crateRef = useRef<THREE.Group>(null);
@@ -426,14 +660,14 @@ function SupplyDropCrate({ drop }: { drop: SupplyDropConfig }) {
     }
     if (beamRef.current) {
       const mat = beamRef.current.material as THREE.MeshBasicMaterial;
-      mat.opacity = 0.22 + Math.sin(t * 3.1) * 0.08;
+      mat.opacity = 0.24 + Math.sin(t * 3.1) * 0.08;
     }
   });
 
   return (
     <group position={[drop.position[0], 0, drop.position[2]]}>
       <group ref={crateRef} position={[0, drop.position[1], 0]}>
-        <mesh>
+        <mesh castShadow>
           <boxGeometry args={[1.05, 0.72, 1.05]} />
           <meshStandardMaterial color="#8d5b34" roughness={0.8} flatShading />
         </mesh>
@@ -442,27 +676,25 @@ function SupplyDropCrate({ drop }: { drop: SupplyDropConfig }) {
           <meshStandardMaterial
             color={drop.beaconColor}
             emissive={drop.beaconColor}
-            emissiveIntensity={0.85}
+            emissiveIntensity={1.6}
           />
         </mesh>
       </group>
-      {/* Floating water ring around crate */}
       <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.75, 1.08, 24]} />
         <meshBasicMaterial
           color={drop.beaconColor}
           transparent
-          opacity={0.55}
+          opacity={0.62}
           depthWrite={false}
         />
       </mesh>
-      {/* Tall soft glowing vertical beacon beam */}
-      <mesh ref={beamRef} position={[0, 9, 0]}>
-        <cylinderGeometry args={[0.16, 0.62, 18, 12, 1, true]} />
+      <mesh ref={beamRef} position={[0, 12, 0]}>
+        <cylinderGeometry args={[0.16, 0.68, 24, 12, 1, true]} />
         <meshBasicMaterial
           color={drop.beaconColor}
           transparent
-          opacity={0.24}
+          opacity={0.25}
           depthWrite={false}
           side={THREE.DoubleSide}
         />
@@ -470,8 +702,8 @@ function SupplyDropCrate({ drop }: { drop: SupplyDropConfig }) {
       <pointLight
         position={[0, 1.6, 0]}
         color={drop.beaconColor}
-        intensity={10}
-        distance={14}
+        intensity={12}
+        distance={16}
         decay={2}
       />
     </group>
@@ -500,48 +732,67 @@ function ChannelBuoy({ buoy }: { buoy: BuoyConfig }) {
         <meshStandardMaterial
           color={buoy.color}
           emissive={buoy.color}
-          emissiveIntensity={2.6}
+          emissiveIntensity={3.2}
         />
       </mesh>
-      <pointLight
-        position={[0, 0.9, 0]}
-        color={buoy.color}
-        intensity={6}
-        distance={9}
-        decay={2}
-      />
+      <pointLight position={[0, 0.9, 0]} color={buoy.color} intensity={8} distance={10} decay={2} />
     </group>
   );
 }
 
-function Fireflies({ zStart }: { zStart: number }) {
+function Fireflies({
+  zStart,
+  zEnd,
+  count = 20,
+}: {
+  zStart: number;
+  zEnd: number;
+  count?: number;
+}) {
   const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const seeds = useMemo(
+    () =>
+      Array.from({ length: count }, (_, i) => ({
+        x: Math.sin(i * 4.13) * 12.5,
+        y: 1.0 + ((i * 0.73) % 5.5),
+        z: zStart + ((zEnd - zStart) * (i + 0.5)) / count,
+        phase: i * 1.1,
+        speed: 0.65 + (i % 4) * 0.25,
+      })),
+    [count, zStart, zEnd]
+  );
+
   useFrame((state) => {
     const t = state.clock.elapsedTime;
-    for (let i = 0; i < FIREFLY_SEEDS.length; i++) {
+    for (let i = 0; i < seeds.length; i++) {
       const m = meshRefs.current[i];
-      const f = FIREFLY_SEEDS[i];
+      const f = seeds[i];
       if (!m) continue;
       m.position.set(
-        f.x + Math.sin(t * f.speed + f.phase) * 0.9,
-        f.y + Math.cos(t * f.speed * 0.8 + f.phase) * 0.45,
-        zStart + f.z + Math.sin(t * 0.4 + f.phase) * 1.1
+        f.x + Math.sin(t * f.speed + f.phase) * 1.1,
+        f.y + Math.cos(t * f.speed * 0.8 + f.phase) * 0.55,
+        f.z + Math.sin(t * 0.4 + f.phase) * 1.2
       );
-      const pulse = 0.7 + Math.sin(t * 3.2 + f.phase) * 0.4;
+      const pulse = 0.75 + Math.sin(t * 3.2 + f.phase) * 0.45;
       m.scale.setScalar(pulse);
     }
   });
+
   return (
     <group>
-      {FIREFLY_SEEDS.map((_, i) => (
+      {seeds.map((_, i) => (
         <mesh
           key={i}
           ref={(el) => {
             meshRefs.current[i] = el;
           }}
         >
-          <sphereGeometry args={[0.08, 6, 6]} />
-          <meshBasicMaterial color="#fef08a" />
+          <sphereGeometry args={[0.09, 6, 6]} />
+          <meshStandardMaterial
+            color="#fef08a"
+            emissive="#facc15"
+            emissiveIntensity={3.0}
+          />
         </mesh>
       ))}
     </group>
@@ -580,6 +831,17 @@ function RiverChunk({
           rotationY={tree.rotationY}
         />
       ))}
+      {chunk.reedCount && (
+        <InstancedReeds
+          zStart={chunk.zStart}
+          zEnd={chunk.zEnd}
+          halfWidth={chunk.riverHalfWidth}
+          count={chunk.reedCount}
+        />
+      )}
+      {chunk.bridge && <OverheadTimberBridge bridge={chunk.bridge} />}
+      {chunk.rockArch && <CanyonRockArch arch={chunk.rockArch} />}
+      {chunk.driftwood && <DriftwoodLogs logs={chunk.driftwood} />}
       {chunk.dock && <WoodenDock dock={chunk.dock} />}
       {chunk.waterfall && <CoveWaterfall waterfall={chunk.waterfall} />}
       {chunk.twinWaterfalls?.map((wf, idx) => (
@@ -588,7 +850,13 @@ function RiverChunk({
       {chunk.buoys?.map((buoy) => (
         <ChannelBuoy key={buoy.id} buoy={buoy} />
       ))}
-      {(chunk.hasFireflies || isNight) && <Fireflies zStart={chunk.zStart} />}
+      {(chunk.hasFireflies || isNight) && (
+        <Fireflies
+          zStart={chunk.zStart}
+          zEnd={chunk.zEnd}
+          count={chunk.fireflyCount ?? 18}
+        />
+      )}
       {showDrop && chunk.supplyDrop && (
         <SupplyDropCrate drop={chunk.supplyDrop} />
       )}
@@ -597,9 +865,7 @@ function RiverChunk({
 }
 
 /**
- * Streams ONLY currentChunk and nextChunk from the active route config.
- * Distant chunks behind are unmounted to keep mobile performance smooth.
- * World wrapper shifts by (-worldX, 0, -worldZ) so co-op players stay drift-free.
+ * Streams currentChunk and nextChunk from the active 8-zone route config.
  */
 function ChunkStreamer() {
   const selectedRoute = useBoatStore((state) => state.selectedRoute);
@@ -643,128 +909,87 @@ function MapScenery({ map }: { map: WorldMap }) {
     return <ChunkStreamer />;
   }
 
-  if (map === "waterfall") {
-    return (
-      <group>
-        {/* Distant cliff */}
-        <mesh position={[0, 7, -26]}>
-          <boxGeometry args={[28, 15, 8]} />
-          <meshStandardMaterial color="#4b5563" roughness={0.95} />
-        </mesh>
-        {/* Waterfall ribbon */}
-        <mesh position={[0, 6.5, -21.9]}>
-          <planeGeometry args={[5.5, 13]} />
-          <meshStandardMaterial
-            color="#bae6fd"
-            roughness={0.2}
-            metalness={0.1}
-            transparent
-            opacity={0.8}
-          />
-        </mesh>
-      </group>
-    );
-  }
-
   return (
     <group>
-      {/* Calm distant silhouettes around the night lake */}
-      <mesh position={[-16, 1.2, -18]}>
-        <coneGeometry args={[7, 3.5, 6]} />
-        <meshStandardMaterial color="#1f2937" roughness={0.95} />
-      </mesh>
-      <mesh position={[14, 1.5, -20]}>
-        <coneGeometry args={[8, 4, 6]} />
-        <meshStandardMaterial color="#1f2937" roughness={0.95} />
+      <mesh position={[0, 7, -26]} receiveShadow>
+        <boxGeometry args={[28, 15, 8]} />
+        <meshStandardMaterial color="#4b5563" roughness={0.95} />
       </mesh>
     </group>
   );
 }
 
-// Procedural seamless water ripple normal map (periodic sine waves -> zero tiling seams)
-function createWaterNormalTexture(size = 128): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const img = ctx.createImageData(size, size);
-    const data = img.data;
-    const TWO_PI = Math.PI * 2;
-    const eps = 1 / size;
+/**
+ * Real planar-reflective Three.js Water driven by our procedural seamless DataTexture wave normal map.
+ * Reflects cliffs, sky dome, sun/moon, and glowing cabin lights cleanly with zero external assets!
+ */
+function ReflectiveWater({
+  waterColor,
+  sunColor,
+  sunPosition,
+}: {
+  waterColor: string;
+  sunColor: string;
+  sunPosition: [number, number, number];
+}) {
+  const { scene } = useThree();
+  const containerRef = useRef<THREE.Group>(null);
+  const waterRef = useRef<Water | null>(null);
+  const waterNormals = useMemo(() => createSeamlessWaterNormalMap(256), []);
 
-    const sampleHeight = (u: number, v: number) =>
-      Math.sin(TWO_PI * (2 * u + v)) * 0.45 +
-      Math.cos(TWO_PI * (u - 3 * v)) * 0.35 +
-      Math.sin(TWO_PI * (4 * u + 3 * v)) * 0.2;
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
 
-    const strength = 0.9;
-    for (let y = 0; y < size; y++) {
-      const v = y / size;
-      for (let x = 0; x < size; x++) {
-        const u = x / size;
-        const dx = (sampleHeight(u + eps, v) - sampleHeight(u - eps, v)) * strength;
-        const dy = (sampleHeight(u, v + eps) - sampleHeight(u, v - eps)) * strength;
+    const geo = new THREE.PlaneGeometry(420, 420);
+    const w = new Water(geo, {
+      textureWidth: 512,
+      textureHeight: 512,
+      waterNormals,
+      sunDirection: new THREE.Vector3(10, 20, 10).normalize(),
+      sunColor: new THREE.Color("#fff4d6"),
+      waterColor: new THREE.Color("#163b4f"),
+      distortionScale: 2.1,
+      fog: scene.fog !== undefined,
+    });
+    w.rotation.x = -Math.PI / 2;
+    w.position.y = 0;
+    (w.material as THREE.ShaderMaterial).uniforms.size.value = 1.65;
+    container.add(w);
+    waterRef.current = w;
 
-        const invLen = 1 / Math.sqrt(dx * dx + dy * dy + 1);
-        const nx = -dx * invLen;
-        const ny = -dy * invLen;
-        const nz = invLen;
-
-        const idx = (y * size + x) * 4;
-        data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-        data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-        data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-        data[idx + 3] = 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(40, 40);
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function WaterSurface({ color }: { color: string }) {
-  const matRef = useRef<THREE.MeshStandardMaterial>(null);
-  const normalMap = useMemo(() => createWaterNormalTexture(128), []);
-  const normalScale = useMemo(() => new THREE.Vector2(0.28, 0.28), []);
+    return () => {
+      container.remove(w);
+      waterRef.current = null;
+      w.geometry.dispose();
+      (w.material as THREE.Material).dispose();
+    };
+  }, [waterNormals, scene]);
 
   useEffect(() => {
     return () => {
-      normalMap.dispose();
+      waterNormals.dispose();
     };
-  }, [normalMap]);
+  }, [waterNormals]);
+
+  useEffect(() => {
+    const w = waterRef.current;
+    if (!w) return;
+    const uniforms = (w.material as THREE.ShaderMaterial).uniforms;
+    uniforms.waterColor.value.set(waterColor);
+    uniforms.sunColor.value.set(sunColor);
+    uniforms.sunDirection.value.set(...sunPosition).normalize();
+  }, [waterColor, sunColor, sunPosition]);
 
   useFrame((_, delta) => {
-    const tex = matRef.current?.normalMap;
-    if (!tex) return;
+    const w = waterRef.current;
+    if (!w) return;
+    const uniforms = (w.material as THREE.ShaderMaterial).uniforms;
     const dt = Math.min(delta, 0.05);
-    // Scroll water opposite true 2D heading velocity (200m plane, repeat=22 => 0.11 UV/m)
-    const flowX = 0.015 + boatPhysics.vx * 0.11;
-    const flowY = 0.045 - boatPhysics.vz * 0.11;
-    tex.offset.x = (tex.offset.x + dt * flowX) % 1;
-    tex.offset.y = (tex.offset.y + dt * flowY) % 1;
+    uniforms.time.value += dt * (0.42 + Math.abs(boatPhysics.speed) * 0.06);
   });
 
-  return (
-    // Water surface strictly at y = 0, oversized so corners never show in Builder orbit view
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
-      <planeGeometry args={[360, 360]} />
-      <meshStandardMaterial
-        ref={matRef}
-        color={color}
-        roughness={0.22}
-        metalness={0.45}
-        normalMap={normalMap}
-        normalScale={normalScale}
-      />
-    </mesh>
-  );
+  return <group ref={containerRef} />;
 }
 
 export default function World() {
@@ -788,19 +1013,44 @@ export default function World() {
       <fog attach="fog" args={[preset.fog, fogNear, fogFar]} />
 
       <SkyDome topColor={preset.skyTop} horizonColor={preset.fog} />
+      <DistantMountains color={isNight ? "#0d172a" : timeOfDay === "sunset" ? "#5a4648" : "#6c8ea8"} />
+
+      <EnvErrorBoundary>
+        <Suspense fallback={null}>
+          <Environment
+            preset={preset.envPreset}
+            environmentIntensity={preset.envIntensity}
+          />
+        </Suspense>
+      </EnvErrorBoundary>
 
       <ambientLight intensity={preset.ambient} />
       <directionalLight
         position={preset.lightPos}
         intensity={preset.lightIntensity}
         color={preset.lightColor}
+        castShadow
+        shadow-mapSize={[1024, 1024]}
+        shadow-camera-left={-42}
+        shadow-camera-right={42}
+        shadow-camera-top={42}
+        shadow-camera-bottom={-42}
+        shadow-camera-near={1}
+        shadow-camera-far={160}
+        shadow-bias={-0.0005}
+        shadow-normalBias={0.04}
       />
 
-      {isNight && <Stars radius={110} depth={40} count={3200} factor={4} fade />}
+      {isNight && <Stars radius={125} depth={45} count={3200} factor={4} fade />}
 
-      {/* Hide river cliffs & global water plane inside HUB_FOREST (ForestHub renders its own valley & river!) */}
       {gamePhase === "RIVER_VOYAGE" && <MapScenery map={map} />}
-      {gamePhase !== "HUB_FOREST" && <WaterSurface color={waterColor} />}
+      {gamePhase !== "HUB_FOREST" && (
+        <ReflectiveWater
+          waterColor={waterColor}
+          sunColor={preset.sunColor}
+          sunPosition={preset.lightPos}
+        />
+      )}
     </>
   );
 }

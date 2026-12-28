@@ -325,7 +325,7 @@ class AudioManager {
     // Reactive electric trolling motor hum (RIVER_VOYAGE)
     if (this.motorGain && this.motorOsc) {
       const onRiver = store.gamePhase === "RIVER_VOYAGE";
-      const spd = Math.min(1, Math.abs(boatPhysics.speed) / 8.5);
+      const spd = Math.min(1, Math.abs(boatPhysics.speed) / 4.65);
       this.motorGain.gain.setTargetAtTime(onRiver && spd > 0.02 ? 0.015 + spd * 0.045 : 0, now, 0.12);
       this.motorOsc.frequency.setTargetAtTime(118 + spd * 110, now, 0.08);
     }

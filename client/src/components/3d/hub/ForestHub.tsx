@@ -22,6 +22,15 @@ import type {
   InstancedProp,
   SignpostSpec,
 } from "../../../config/forestConfig";
+import {
+  GROUND_NORMAL_SCALE,
+  ROCK_NORMAL_SCALE,
+  useGroundPBR,
+  useRockPBR,
+  useWoodPBR,
+  WOOD_NORMAL_SCALE,
+} from "../../../hooks/usePBRTextures";
+import type { PBRMapSet } from "../../../hooks/usePBRTextures";
 import { useBoatStore } from "../../../store/useBoatStore";
 import BlueprintBoat from "../parts/BlueprintBoat";
 
@@ -161,11 +170,13 @@ function InstancedPropsLayer({
   geometry,
   color,
   yFactor,
+  pbr,
 }: {
   items: InstancedProp[];
   geometry: THREE.BufferGeometry;
   color: string;
   yFactor: number;
+  pbr?: PBRMapSet;
 }) {
   const ref = useRef<THREE.InstancedMesh>(null);
 
@@ -195,12 +206,21 @@ function InstancedPropsLayer({
 
   return (
     <instancedMesh ref={ref} args={[geometry, undefined, items.length]}>
-      <meshStandardMaterial color="#ffffff" roughness={0.94} flatShading />
+      <meshStandardMaterial
+        color="#ffffff"
+        map={pbr?.map}
+        normalMap={pbr?.normalMap}
+        normalScale={pbr ? ROCK_NORMAL_SCALE : undefined}
+        roughnessMap={pbr?.roughnessMap}
+        roughness={0.94}
+        flatShading={!pbr}
+      />
     </instancedMesh>
   );
 }
 
 function ValleyHills() {
+  const hillRock = useRockPBR(3, 2);
   return (
     <group>
       {VALLEY_HILLS.map((h) => (
@@ -209,9 +229,18 @@ function ValleyHills() {
           position={[h.x, h.scale[1] * 0.32, h.z]}
           scale={h.scale}
           rotation={[0, h.rotY, 0]}
+          castShadow
+          receiveShadow
         >
           <dodecahedronGeometry args={[1, 0]} />
-          <meshStandardMaterial color={h.color} roughness={0.96} flatShading />
+          <meshStandardMaterial
+            color={h.color}
+            map={hillRock.map}
+            normalMap={hillRock.normalMap}
+            normalScale={ROCK_NORMAL_SCALE}
+            roughnessMap={hillRock.roughnessMap}
+            roughness={0.96}
+          />
         </mesh>
       ))}
     </group>
@@ -329,6 +358,7 @@ function ForestBridgeAndStream() {
   const { x, z, rotY, width, length } = BRIDGE_INFO;
   const hw = width / 2;
   const plankCount = 12;
+  const bridgeWood = useWoodPBR(2, 1);
 
   return (
     <group position={[x, 0, z]} rotation={[0, rotY, 0]}>
@@ -355,11 +385,15 @@ function ForestBridgeAndStream() {
       {Array.from({ length: plankCount }).map((_, i) => {
         const pz = -length / 2 + ((i + 0.5) * length) / plankCount;
         return (
-          <mesh key={i} position={[0, 0.22, pz]}>
+          <mesh key={i} position={[0, 0.22, pz]} castShadow receiveShadow>
             <boxGeometry args={[width, 0.14, length / plankCount - 0.12]} />
             <meshStandardMaterial
-              color={i % 2 === 0 ? "#855834" : "#754b2c"}
-              roughness={0.86}
+              color={i % 2 === 0 ? "#c8a684" : "#b89572"}
+              map={bridgeWood.map}
+              normalMap={bridgeWood.normalMap}
+              normalScale={WOOD_NORMAL_SCALE}
+              roughnessMap={bridgeWood.roughnessMap}
+              roughness={0.85}
             />
           </mesh>
         );
@@ -506,6 +540,10 @@ export default function ForestHub() {
 
   const bushGeo = useMemo(() => new THREE.IcosahedronGeometry(0.62, 0), []);
   const boulderGeo = useMemo(() => new THREE.DodecahedronGeometry(0.68, 0), []);
+  const groundPBR = useGroundPBR(24, 34);
+  const cabinWood = useWoodPBR(2, 1);
+  const pierWood = useWoodPBR(2, 5);
+  const boulderRock = useRockPBR(1, 1);
 
   useEffect(() => {
     return () => {
@@ -516,10 +554,17 @@ export default function ForestHub() {
 
   return (
     <group>
-      {/* Expansive low-poly forest valley ground extending up to the river shoreline */}
-      <mesh position={[0, -0.5, -10]}>
+      {/* Expansive forest valley ground with real 1K PBR mossy earth & twigs */}
+      <mesh position={[0, -0.5, -10]} receiveShadow>
         <boxGeometry args={[280, 1.0, Math.abs(RIVER_SHORE_Z) + 190]} />
-        <meshStandardMaterial color="#3b6b45" roughness={0.96} />
+        <meshStandardMaterial
+          color="#a4b89c"
+          map={groundPBR.map}
+          normalMap={groundPBR.normalMap}
+          normalScale={GROUND_NORMAL_SCALE}
+          roughnessMap={groundPBR.roughnessMap}
+          roughness={0.95}
+        />
       </mesh>
 
       {/* Wide river vista along the north edge of the valley */}
@@ -552,9 +597,16 @@ export default function ForestHub() {
         <meshStandardMaterial color="#947e62" roughness={0.98} />
       </mesh>
       <group position={boatYard.cabinPos}>
-        <mesh position={[0, 1.65, 0]}>
+        <mesh position={[0, 1.65, 0]} castShadow receiveShadow>
           <boxGeometry args={[5.6, 3.3, 5.4]} />
-          <meshStandardMaterial color="#6b4423" roughness={0.85} />
+          <meshStandardMaterial
+            color="#bd9674"
+            map={cabinWood.map}
+            normalMap={cabinWood.normalMap}
+            normalScale={WOOD_NORMAL_SCALE}
+            roughnessMap={cabinWood.roughnessMap}
+            roughness={0.85}
+          />
         </mesh>
         <mesh position={[0, 3.8, 0]} rotation={[0, Math.PI / 4, 0]}>
           <coneGeometry args={[4.5, 1.7, 4]} />
@@ -613,9 +665,16 @@ export default function ForestHub() {
         <meshStandardMaterial color="#947e62" roughness={0.98} />
       </mesh>
       <group>
-        <mesh position={[riverDock.pierX, riverDock.pierY, pierMidZ]}>
+        <mesh position={[riverDock.pierX, riverDock.pierY, pierMidZ]} castShadow receiveShadow>
           <boxGeometry args={[riverDock.pierWidth, 0.24, pierLen]} />
-          <meshStandardMaterial color="#7c5233" roughness={0.88} />
+          <meshStandardMaterial
+            color="#c8a684"
+            map={pierWood.map}
+            normalMap={pierWood.normalMap}
+            normalScale={WOOD_NORMAL_SCALE}
+            roughnessMap={pierWood.roughnessMap}
+            roughness={0.85}
+          />
         </mesh>
         {([RIVER_SHORE_Z - 3, RIVER_SHORE_Z - 9, RIVER_SHORE_Z - 14.5] as const).map(
           (pz) =>
@@ -706,8 +765,9 @@ export default function ForestHub() {
       <InstancedPropsLayer
         items={INSTANCED_BOULDERS}
         geometry={boulderGeo}
-        color="#57585a"
+        color="#c8c6c2"
         yFactor={0.34}
+        pbr={boulderRock}
       />
     </group>
   );
