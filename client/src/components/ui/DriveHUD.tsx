@@ -100,16 +100,7 @@ export default function DriveHUD() {
     return () => cancelAnimationFrame(rafId);
   }, [isDriving, lockedByOther]);
 
-  if (!hasEntered || gamePhase === "BOAT_BUILDER") return null;
-
-  const toggleBuilder = () => {
-    resetBoatInput();
-    setPlayerMode("ROAMING");
-    setField("gamePhase", "BOAT_BUILDER");
-    if (mpStatus === "connected") {
-      emitStatePatch({ gamePhase: "BOAT_BUILDER", driverId: null });
-    }
-  };
+  if (!hasEntered || gamePhase !== "RIVER_VOYAGE") return null;
 
   const handleClimbLadder = (e: MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur();
@@ -167,29 +158,6 @@ export default function DriveHUD() {
         fontFamily: "system-ui, -apple-system, sans-serif",
       }}
     >
-      {/* Top-right quick Builder toggle button (Phase 1 test switcher) */}
-      <button
-        type="button"
-        onClick={toggleBuilder}
-        style={{
-          position: "absolute",
-          top: 18,
-          right: 18,
-          pointerEvents: "auto",
-          padding: "8px 14px",
-          borderRadius: 999,
-          border: "1px solid rgba(255, 255, 255, 0.24)",
-          background: "rgba(15, 23, 42, 0.65)",
-          backdropFilter: "blur(10px)",
-          color: "#f8fafc",
-          fontSize: 12,
-          fontWeight: 600,
-          cursor: "pointer",
-        }}
-      >
-        Builder
-      </button>
-
       {/* Top-center mode badge & contextual [F] Helm / Ladder prompts */}
       <div
         style={{

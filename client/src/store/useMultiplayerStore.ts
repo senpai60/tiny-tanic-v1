@@ -1,10 +1,10 @@
 import { create } from "zustand";
-import type { ChatMessage, PlayerSnapshot } from "./multiplayerState";
+import type { ChatMessage, PlayerSnapshot, RoomCarState } from "./multiplayerState";
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "error";
 
 export interface MultiplayerState {
-  hasEntered: boolean; // true after Create Trip / Join Room / Play Solo
+  hasEntered: boolean;
   status: ConnectionStatus;
   error: string | null;
   roomId: string | null;
@@ -12,6 +12,7 @@ export interface MultiplayerState {
   playerName: string;
   players: Record<string, PlayerSnapshot>;
   driverId: string | null;
+  carState: RoomCarState;
   messages: ChatMessage[];
   unreadCount: number;
   isChatOpen: boolean;
@@ -23,6 +24,7 @@ export interface MultiplayerActions {
   setRoomInfo: (roomId: string | null, selfId: string | null, playerName?: string) => void;
   setPlayers: (players: Record<string, PlayerSnapshot>) => void;
   setDriverId: (driverId: string | null) => void;
+  setCarState: (carState: RoomCarState) => void;
   addMessage: (message: ChatMessage) => void;
   setChatOpen: (open: boolean) => void;
   resetSession: () => void;
@@ -39,6 +41,7 @@ export const useMultiplayerStore = create<MultiplayerStore>()((set) => ({
   playerName: "",
   players: {},
   driverId: null,
+  carState: { driverId: null, passengerId: null },
   messages: [],
   unreadCount: 0,
   isChatOpen: false,
@@ -53,6 +56,7 @@ export const useMultiplayerStore = create<MultiplayerStore>()((set) => ({
     })),
   setPlayers: (players) => set({ players }),
   setDriverId: (driverId) => set({ driverId }),
+  setCarState: (carState) => set({ carState }),
   addMessage: (message) =>
     set((state) => ({
       messages: [...state.messages.slice(-99), message],
@@ -72,6 +76,7 @@ export const useMultiplayerStore = create<MultiplayerStore>()((set) => ({
       selfId: null,
       players: {},
       driverId: null,
+      carState: { driverId: null, passengerId: null },
       messages: [],
       unreadCount: 0,
       isChatOpen: false,

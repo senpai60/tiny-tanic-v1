@@ -2,7 +2,9 @@ import Scene from "./components/3d/Scene";
 import BuilderToolbar from "./components/ui/BuilderToolbar";
 import ChatDrawer from "./components/ui/ChatDrawer";
 import DriveHUD from "./components/ui/DriveHUD";
+import HubHUD from "./components/ui/HubHUD";
 import LobbyOverlay from "./components/ui/LobbyOverlay";
+import PhaseSwitcher from "./components/ui/PhaseSwitcher";
 import RoomBadge from "./components/ui/RoomBadge";
 
 export default function App() {
@@ -10,6 +12,8 @@ export default function App() {
     <main style={{ width: "100vw", height: "100vh", position: "relative" }}>
       <Scene />
       <RoomBadge />
+      <PhaseSwitcher />
+      <HubHUD />
       <DriveHUD />
       <BuilderToolbar />
       <ChatDrawer />

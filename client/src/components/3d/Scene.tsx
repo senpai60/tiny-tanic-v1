@@ -5,11 +5,14 @@ import type { ComponentRef } from "react";
 import * as THREE from "three";
 import { boatPhysics } from "../../store/boatInput";
 import { useBuilderToolStore } from "../../store/builderToolState";
+import { carPhysics, hubPlayerState } from "../../store/hubState";
 import { useBoatStore } from "../../store/useBoatStore";
 import Boat from "./Boat";
+import ForestHub from "./hub/ForestHub";
+import HubCar from "./hub/HubCar";
+import HubPlayer from "./hub/HubPlayer";
 import World from "./World";
 
-// Exact stern-to-cabin helm perspective scaled for the 3.6m x 6.4m boat
 const HELM_CAM_Y = 2.38;
 const HELM_CAM_Z = 5.75;
 const HELM_LOOK_Y = 1.62;
@@ -28,9 +31,8 @@ function CameraRig() {
   const desiredLook = useMemo(() => new THREE.Vector3(), []);
   const lookTarget = useMemo(() => new THREE.Vector3(0, 1.35, -0.3), []);
 
-  // Re-center OrbitControls on the boat when leaving helm or switching into Builder
   useEffect(() => {
-    if (!isDriving && controlsRef.current) {
+    if (gamePhase !== "HUB_FOREST" && !isDriving && controlsRef.current) {
       swayRef.current = 0;
       const targetY = gamePhase === "BOAT_BUILDER" ? 1.8 : 1.35;
       controlsRef.current.target.set(0, targetY, 0);
@@ -43,12 +45,46 @@ function CameraRig() {
 
   useFrame((_, delta) => {
     const store = useBoatStore.getState();
+    const dt = Math.min(delta, 0.05);
+
+    if (store.gamePhase === "HUB_FOREST") {
+      const inCar = store.hubMode !== "ROAMING";
+      const t = 1 - Math.exp(-5.5 * dt);
+
+      if (inCar) {
+        const sinY = Math.sin(carPhysics.rotY);
+        const cosY = Math.cos(carPhysics.rotY);
+        desiredPos.set(
+          carPhysics.x + sinY * 10.5,
+          5.2,
+          carPhysics.z + cosY * 10.5
+        );
+        desiredLook.set(
+          carPhysics.x - sinY * 3.5,
+          1.2,
+          carPhysics.z - cosY * 3.5
+        );
+      } else {
+        const sinY = Math.sin(hubPlayerState.rotY);
+        const cosY = Math.cos(hubPlayerState.rotY);
+        desiredPos.set(
+          hubPlayerState.x + sinY * 6.8,
+          4.2,
+          hubPlayerState.z + cosY * 6.8
+        );
+        desiredLook.set(hubPlayerState.x, 1.25, hubPlayerState.z);
+      }
+
+      camera.position.lerp(desiredPos, t);
+      lookTarget.lerp(desiredLook, t);
+      camera.lookAt(lookTarget);
+      return;
+    }
+
     if (store.gamePhase !== "RIVER_VOYAGE" || store.playerMode !== "DRIVING") {
       return;
     }
-    const dt = Math.min(delta, 0.05);
 
-    // Subtle damped left-right camera sway while keeping the exact helm framing
     const targetSway = -boatPhysics.rudderAngle * 0.35;
     swayRef.current += (targetSway - swayRef.current) * (1 - Math.exp(-4 * dt));
     const sway = swayRef.current;
@@ -56,7 +92,6 @@ function CameraRig() {
     const sinY = Math.sin(boatPhysics.yaw);
     const cosY = Math.cos(boatPhysics.yaw);
 
-    // Rotate local helm camera offset around Y by the boat's 360° yaw heading
     desiredPos.set(
       sway * cosY + HELM_CAM_Z * sinY,
       HELM_CAM_Y,
@@ -74,10 +109,13 @@ function CameraRig() {
     camera.lookAt(lookTarget);
   });
 
+  const orbitEnabled =
+    gamePhase !== "HUB_FOREST" && !isDriving && !isDraggingWindow;
+
   return (
     <OrbitControls
       ref={controlsRef}
-      enabled={!isDriving && !isDraggingWindow}
+      enabled={orbitEnabled}
       target={[0, 1.35, -0.3]}
       maxPolarAngle={Math.PI / 2 - 0.05}
       minDistance={3.0}
@@ -86,11 +124,29 @@ function CameraRig() {
   );
 }
 
+function ActiveSceneContent() {
+  const gamePhase = useBoatStore((state) => state.gamePhase);
+
+  return (
+    <>
+      <World />
+      {gamePhase === "HUB_FOREST" ? (
+        <>
+          <ForestHub />
+          <HubCar />
+          <HubPlayer />
+        </>
+      ) : (
+        <Boat />
+      )}
+    </>
+  );
+}
+
 export default function Scene() {
   return (
-    <Canvas camera={{ position: [6.2, 4.2, 7.8], fov: 50 }}>
-      <World />
-      <Boat />
+    <Canvas camera={{ position: [0, 5.2, 34], fov: 50 }}>
+      <ActiveSceneContent />
       <CameraRig />
     </Canvas>
   );

@@ -1,17 +1,18 @@
 import {
   BOAT_PRESETS,
-  getSafeFloorSpawn,
   hasHelm,
   parseTileKey,
   WOOD_SWATCHES,
 } from "../../config/boatBlueprint";
 import type { BoatBlueprint, BoatWindow } from "../../config/boatBlueprint";
-import { emitStatePatch } from "../../network/socketClient";
-import { boatPhysics, playerState, resetBoatInput } from "../../store/boatInput";
+import { LANDMARKS } from "../../config/forestConfig";
+import { emitStatePatch, requestCarExit } from "../../network/socketClient";
+import { resetBoatInput } from "../../store/boatInput";
 import { useBuilderToolStore } from "../../store/builderToolState";
+import { hubPlayerState, resetHubCarTo } from "../../store/hubState";
 import type { BuilderTab, BuilderTool } from "../../store/builderToolState";
-import { remoteBoatRef } from "../../store/multiplayerState";
 import { useBoatStore } from "../../store/useBoatStore";
+import type { SelectedRoute } from "../../store/useBoatStore";
 import { useMultiplayerStore } from "../../store/useMultiplayerStore";
 
 const TABS: Array<{ id: BuilderTab; label: string }> = [
@@ -108,6 +109,7 @@ function SliderControl({
 
 export default function BuilderToolbar() {
   const gamePhase = useBoatStore((state) => state.gamePhase);
+  const selectedRoute = useBoatStore((state) => state.selectedRoute);
   const builderFloor = useBoatStore((state) => state.builderFloor);
   const boatBlueprint = useBoatStore((state) => state.boatBlueprint);
   const setField = useBoatStore((state) => state.setField);
@@ -196,7 +198,14 @@ export default function BuilderToolbar() {
     }
   };
 
-  const handleLaunch = () => {
+  const handleSelectRoute = (route: SelectedRoute) => {
+    const timeOfDay = route === "moonlight_falls" ? "night" : "sunset";
+    setField("selectedRoute", route);
+    setField("timeOfDay", timeOfDay);
+    emitStatePatch({ selectedRoute: route, timeOfDay });
+  };
+
+  const handleDeliverBoat = () => {
     if (!hasHelm(boatBlueprint)) {
       setLaunchError("Place a Helm prop first so you can drive the boat!");
       setTab("props");
@@ -204,49 +213,36 @@ export default function BuilderToolbar() {
       return;
     }
 
-    // Clear any focused inputs / active window drags so WASD & [F] work immediately!
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     window.focus();
     useBuilderToolStore.getState().setDraggingWindow(false);
-
     resetBoatInput();
-    boatPhysics.worldX = 0;
-    boatPhysics.worldZ = 0;
-    boatPhysics.yaw = 0;
-    boatPhysics.speed = 0;
-    boatPhysics.vx = 0;
-    boatPhysics.vz = 0;
-    boatPhysics.angularVel = 0;
-    boatPhysics.rudderAngle = 0;
-    remoteBoatRef.x = 0;
-    remoteBoatRef.z = 0;
-    remoteBoatRef.rotY = 0;
-    remoteBoatRef.speed = 0;
+    requestCarExit();
 
-    const spawn = getSafeFloorSpawn(boatBlueprint, 0);
-    playerState.x = spawn.x;
-    playerState.z = spawn.z;
-    playerState.floorLevel = 0;
-    playerState.y = 0.45;
-    playerState.yaw = 0;
-    playerState.nearHelm = false;
-    playerState.nearLadder = false;
+    // Place player right outside the Boat Yard with the car parked cleanly beside them
+    hubPlayerState.x = LANDMARKS.boatYard.returnPlayerPos.x;
+    hubPlayerState.z = LANDMARKS.boatYard.returnPlayerPos.z;
+    hubPlayerState.rotY = Math.PI / 2;
+    resetHubCarTo(
+      LANDMARKS.boatYard.parkingPos.x,
+      LANDMARKS.boatYard.parkingPos.z,
+      LANDMARKS.boatYard.parkingPos.rotY
+    );
 
     setSelectedWindowId(null);
     setLaunchError(null);
     setPlayerMode("ROAMING");
-    setField("nearHelm", false);
-    setField("nearLadder", false);
-    setField("playerFloor", 0);
-    setField("currentChunkIndex", 0);
-    setField("autoTurningToast", null);
-    setField("gamePhase", "RIVER_VOYAGE");
+    setField("hubMode", "ROAMING");
+    setField("boatReadyAtDock", true);
+    setField("gamePhase", "HUB_FOREST");
     emitStatePatch({
-      gamePhase: "RIVER_VOYAGE",
+      gamePhase: "HUB_FOREST",
+      boatReadyAtDock: true,
+      boatBlueprint,
+      selectedRoute,
       driverId: null,
-      currentChunkIndex: 0,
     });
   };
 
@@ -312,24 +308,69 @@ export default function BuilderToolbar() {
           ))}
         </div>
 
+        {/* Route selector synced to both players */}
+        <div
+          style={{
+            display: "flex",
+            padding: 3,
+            borderRadius: 999,
+            background: "rgba(15, 23, 42, 0.72)",
+            border: "1px solid rgba(255, 255, 255, 0.16)",
+            backdropFilter: "blur(12px)",
+            gap: 3,
+          }}
+        >
+          {(
+            [
+              { id: "pine_canyon", label: "Pine Canyon" },
+              { id: "moonlight_falls", label: "Moonlight Falls" },
+            ] as const
+          ).map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => handleSelectRoute(r.id)}
+              style={{
+                padding: "6px 12px",
+                borderRadius: 999,
+                border: "none",
+                background:
+                  selectedRoute === r.id
+                    ? r.id === "moonlight_falls"
+                      ? "rgba(79, 70, 229, 0.85)"
+                      : "rgba(217, 119, 6, 0.85)"
+                    : "transparent",
+                color: "#f8fafc",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+
         <button
           type="button"
-          onClick={handleLaunch}
+          onClick={handleDeliverBoat}
           style={{
-            padding: "10px 20px",
+            padding: "10px 18px",
             borderRadius: 999,
-            border: "1px solid rgba(251, 191, 36, 0.7)",
-            background: "rgba(217, 119, 6, 0.86)",
+            border: "1px solid rgba(74, 222, 128, 0.7)",
+            background: "rgba(21, 128, 61, 0.86)",
             backdropFilter: "blur(12px)",
             color: "#fff",
-            fontSize: 14,
+            fontSize: 13,
             fontWeight: 700,
             letterSpacing: "0.02em",
             cursor: "pointer",
             boxShadow: "0 8px 24px rgba(0, 0, 0, 0.32)",
+            whiteSpace: "nowrap",
           }}
         >
-          Launch Boat →
+          Deliver Boat to Launch Dock →
         </button>
       </div>
 

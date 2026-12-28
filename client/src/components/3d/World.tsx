@@ -538,7 +538,13 @@ export default function World() {
       <color attach="background" args={[preset.bg]} />
       <fog
         attach="fog"
-        args={gamePhase === "BOAT_BUILDER" ? [preset.fog, 16, 62] : [preset.fog, 10, 45]}
+        args={
+          gamePhase === "HUB_FOREST"
+            ? [preset.fog, 28, 95]
+            : gamePhase === "BOAT_BUILDER"
+              ? [preset.fog, 16, 62]
+              : [preset.fog, 10, 45]
+        }
       />
 
       <ambientLight intensity={preset.ambient} />
@@ -554,10 +560,9 @@ export default function World() {
         <Sky sunPosition={preset.sunPosition} />
       )}
 
-      {/* Hide river cliffs in BOAT_BUILDER so the snap-grid boat sits cleanly over calm water */}
+      {/* Hide river cliffs & global water plane inside HUB_FOREST (ForestHub renders its own valley & river!) */}
       {gamePhase === "RIVER_VOYAGE" && <MapScenery map={map} />}
-
-      <WaterSurface color={waterColor} />
+      {gamePhase !== "HUB_FOREST" && <WaterSurface color={waterColor} />}
     </>
   );
 }

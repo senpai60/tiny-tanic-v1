@@ -16,7 +16,16 @@ export type TimeOfDay = "day" | "sunset" | "night";
 export type RoofStyle = "flat" | "curved";
 export type WindowStyle = "square" | "round";
 export type PlayerMode = "ROAMING" | "DRIVING";
-export type GamePhase = "BOAT_BUILDER" | "RIVER_VOYAGE";
+export type HubMode = "ROAMING" | "CAR_DRIVER" | "CAR_PASSENGER";
+export type GamePhase = "HUB_FOREST" | "BOAT_BUILDER" | "RIVER_VOYAGE";
+export type SelectedRoute = "pine_canyon" | "moonlight_falls";
+export type HubPrompt =
+  | null
+  | "ENTER_CAR_DRIVER"
+  | "ENTER_CAR_PASSENGER"
+  | "EXIT_CAR"
+  | "OPEN_BUILDER"
+  | "BOARD_BOAT";
 
 export interface BoatParts {
   cabin: boolean;
@@ -35,6 +44,8 @@ export interface BoatProps {
 export interface BoatState {
   // Phase & world state
   gamePhase: GamePhase;
+  selectedRoute: SelectedRoute;
+  boatReadyAtDock: boolean;
   map: WorldMap;
   timeOfDay: TimeOfDay;
 
@@ -50,6 +61,10 @@ export interface BoatState {
 
   // Builder UI slow state (0..2 = Floor 1, Floor 2, Floor 3)
   builderFloor: 0 | 1 | 2;
+
+  // Hub Forest slow UI state
+  hubMode: HubMode;
+  hubPrompt: HubPrompt;
 
   // Driving / player mode slow state (60fps lives in boatInput.ts)
   playerMode: PlayerMode;
@@ -88,7 +103,9 @@ export type BoatStore = BoatState & BoatActions;
 const INITIAL_BLUEPRINT = createStarterBasePreset();
 
 export const useBoatStore = create<BoatStore>()((set) => ({
-  gamePhase: "BOAT_BUILDER",
+  gamePhase: "HUB_FOREST",
+  selectedRoute: "pine_canyon",
+  boatReadyAtDock: false,
   map: "canyon",
   timeOfDay: "sunset",
 
@@ -110,6 +127,8 @@ export const useBoatStore = create<BoatStore>()((set) => ({
   isCooking: true,
 
   builderFloor: 0,
+  hubMode: "ROAMING",
+  hubPrompt: null,
 
   playerMode: "ROAMING",
   isDriving: false,

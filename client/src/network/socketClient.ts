@@ -1,6 +1,7 @@
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
 import { boatPhysics, playerState, resetBoatInput } from "../store/boatInput";
+import { remoteCarRef } from "../store/hubState";
 import {
   chatBubblesRef,
   clearMultiplayerRefs,
@@ -9,12 +10,14 @@ import {
 } from "../store/multiplayerState";
 import type {
   BoatTransformPayload,
+  CarTransformPayload,
   ChatMessage,
+  NetworkPlayerState,
   PlayerSnapshot,
   RoomBoatState,
+  RoomCarState,
 } from "../store/multiplayerState";
 import { useBoatStore } from "../store/useBoatStore";
-import type { PlayerMode } from "../store/useBoatStore";
 import { useMultiplayerStore } from "../store/useMultiplayerStore";
 
 const SERVER_URL =
@@ -32,6 +35,8 @@ interface RoomSnapshotResponse {
     players: Record<string, PlayerSnapshot>;
     boatState: RoomBoatState;
     boatTransform: BoatTransformPayload;
+    carState?: RoomCarState;
+    carTransform?: CarTransformPayload;
   };
 }
 
@@ -43,6 +48,11 @@ function applyRoomBoatState(boatState: RoomBoatState): void {
 
   boat.applyRemoteState({
     gamePhase: boatState.gamePhase ?? boat.gamePhase,
+    selectedRoute: boatState.selectedRoute ?? boat.selectedRoute,
+    boatReadyAtDock:
+      typeof boatState.boatReadyAtDock === "boolean"
+        ? boatState.boatReadyAtDock
+        : boat.boatReadyAtDock,
     boatBlueprint: boatState.boatBlueprint ?? boat.boatBlueprint,
     woodColor: boatState.woodColor,
     boatName: boatState.boatName,
@@ -120,7 +130,7 @@ function ensureSocket(): Socket {
         localZ: number;
         floorLevel?: 0 | 1 | 2;
         rotY: number;
-        state: PlayerMode;
+        state: NetworkPlayerState;
       }) => {
         if (payload.id === useMultiplayerStore.getState().selfId) return;
         remotePlayersRef.set(payload.id, {
@@ -135,7 +145,6 @@ function ensureSocket(): Socket {
     );
 
     socket.on("boat:transformed", (payload: BoatTransformPayload) => {
-      // Only follow remote transform if local player is NOT the current driver
       const mp = useMultiplayerStore.getState();
       if (mp.driverId && mp.driverId === mp.selfId) return;
 
@@ -143,6 +152,29 @@ function ensureSocket(): Socket {
       remoteBoatRef.z = payload.z;
       remoteBoatRef.rotY = payload.rotY;
       remoteBoatRef.speed = payload.speed;
+    });
+
+    socket.on("car:state", (carState: RoomCarState) => {
+      const mp = useMultiplayerStore.getState();
+      mp.setCarState(carState);
+      const boat = useBoatStore.getState();
+      if (carState.driverId === mp.selfId) {
+        boat.setField("hubMode", "CAR_DRIVER");
+      } else if (carState.passengerId === mp.selfId) {
+        boat.setField("hubMode", "CAR_PASSENGER");
+      } else if (boat.hubMode !== "ROAMING") {
+        boat.setField("hubMode", "ROAMING");
+      }
+    });
+
+    socket.on("car:transformed", (payload: CarTransformPayload) => {
+      const mp = useMultiplayerStore.getState();
+      if (mp.carState.driverId && mp.carState.driverId === mp.selfId) return;
+      remoteCarRef.x = payload.x;
+      remoteCarRef.z = payload.z;
+      remoteCarRef.rotY = payload.rotY;
+      remoteCarRef.speed = payload.speed;
+      remoteCarRef.steerAngle = payload.steerAngle;
     });
 
     socket.on("chat:message", (message: ChatMessage) => {
@@ -229,6 +261,17 @@ export async function joinRoom(
             playerState.yaw = self.rotY;
           }
 
+          if (res.room.carState) {
+            mp.setCarState(res.room.carState);
+          }
+          if (res.room.carTransform) {
+            remoteCarRef.x = res.room.carTransform.x;
+            remoteCarRef.z = res.room.carTransform.z;
+            remoteCarRef.rotY = res.room.carTransform.rotY;
+            remoteCarRef.speed = res.room.carTransform.speed;
+            remoteCarRef.steerAngle = res.room.carTransform.steerAngle;
+          }
+
           // Initialize boat transform from room snapshot
           const bt = res.room.boatTransform;
           remoteBoatRef.x = bt.x;
@@ -304,7 +347,7 @@ export function emitPlayerMove(payload: {
   localZ: number;
   floorLevel: 0 | 1 | 2;
   rotY: number;
-  state: PlayerMode;
+  state: NetworkPlayerState;
 }): void {
   const { roomId, status } = useMultiplayerStore.getState();
   if (!socket?.connected || !roomId || status !== "connected") return;
@@ -316,6 +359,32 @@ export function emitBoatTransform(payload: BoatTransformPayload): void {
   if (!socket?.connected || !roomId || status !== "connected") return;
   if (!driverId || driverId !== selfId) return;
   socket.emit("boat:transform", { roomId, ...payload });
+}
+
+export function requestCarEnter(seat?: "driver" | "passenger"): void {
+  const { roomId, status } = useMultiplayerStore.getState();
+  if (!socket?.connected || !roomId || status !== "connected") {
+    const boat = useBoatStore.getState();
+    boat.setField("hubMode", seat === "passenger" ? "CAR_PASSENGER" : "CAR_DRIVER");
+    return;
+  }
+  socket.emit("car:enter", { roomId, seat });
+}
+
+export function requestCarExit(): void {
+  const { roomId, status } = useMultiplayerStore.getState();
+  if (!socket?.connected || !roomId || status !== "connected") {
+    useBoatStore.getState().setField("hubMode", "ROAMING");
+    return;
+  }
+  socket.emit("car:exit", { roomId });
+}
+
+export function emitCarTransform(payload: CarTransformPayload): void {
+  const { roomId, status, carState, selfId } = useMultiplayerStore.getState();
+  if (!socket?.connected || !roomId || status !== "connected") return;
+  if (!carState.driverId || carState.driverId !== selfId) return;
+  socket.emit("car:transform", { roomId, ...payload });
 }
 
 export function sendChatMessage(text: string): void {

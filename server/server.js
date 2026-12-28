@@ -39,7 +39,9 @@ const DEFAULT_BOAT_BLUEPRINT = {
 
 const DEFAULT_BOAT_STATE = {
   driverId: null,
-  gamePhase: "BOAT_BUILDER",
+  gamePhase: "HUB_FOREST",
+  selectedRoute: "pine_canyon",
+  boatReadyAtDock: false,
   woodColor: "#a0522d",
   boatName: "Tiny Tanic",
   timeOfDay: "sunset",
@@ -50,7 +52,9 @@ const DEFAULT_BOAT_STATE = {
 };
 
 const VALID_TIME_OF_DAY = new Set(["day", "sunset", "night"]);
-const VALID_GAME_PHASES = new Set(["BOAT_BUILDER", "RIVER_VOYAGE"]);
+const VALID_GAME_PHASES = new Set(["HUB_FOREST", "BOAT_BUILDER", "RIVER_VOYAGE"]);
+const VALID_ROUTES = new Set(["pine_canyon", "moonlight_falls"]);
+const VALID_PLAYER_STATES = new Set(["ROAMING", "DRIVING", "CAR_DRIVER", "CAR_PASSENGER"]);
 const VALID_PROPS = new Set(["none", "helm", "bed", "stove", "ladder", "stairs", "lantern"]);
 
 /** @type {Record<string, { players: Record<string, any>, boatState: typeof DEFAULT_BOAT_STATE, boatTransform: { x: number, z: number, rotY: number, speed: number } }>} */
@@ -90,6 +94,8 @@ function getOrCreateRoom(roomId) {
       players: {},
       boatState: cloneDefaultBoatState(),
       boatTransform: { x: 0, z: 0, rotY: 0, speed: 0 },
+      carState: { driverId: null, passengerId: null },
+      carTransform: { x: 0, z: 20.5, rotY: 0, speed: 0, steerAngle: 0 },
     };
   }
   return rooms[roomId];
@@ -184,6 +190,14 @@ function sanitizePatch(room, socketId, rawPatch) {
   if (typeof rawPatch.gamePhase === "string" && VALID_GAME_PHASES.has(rawPatch.gamePhase)) {
     clean.gamePhase = rawPatch.gamePhase;
   }
+  if (typeof rawPatch.selectedRoute === "string" && VALID_ROUTES.has(rawPatch.selectedRoute)) {
+    clean.selectedRoute = rawPatch.selectedRoute;
+    // Automatically align default lighting vibe when picking route
+    clean.timeOfDay = rawPatch.selectedRoute === "moonlight_falls" ? "night" : "sunset";
+  }
+  if (typeof rawPatch.boatReadyAtDock === "boolean") {
+    clean.boatReadyAtDock = rawPatch.boatReadyAtDock;
+  }
   if (rawPatch.boatBlueprint && typeof rawPatch.boatBlueprint === "object") {
     const rawBp = rawPatch.boatBlueprint;
     const tiles = {};
@@ -254,6 +268,19 @@ function removeSocketFromRoom(socket) {
   if (room.boatState.driverId === socket.id) {
     room.boatState.driverId = null;
     io.to(prevRoomId).emit("state:patched", { boatState: room.boatState });
+  }
+
+  let carChanged = false;
+  if (room.carState?.driverId === socket.id) {
+    room.carState.driverId = null;
+    carChanged = true;
+  }
+  if (room.carState?.passengerId === socket.id) {
+    room.carState.passengerId = null;
+    carChanged = true;
+  }
+  if (carChanged) {
+    io.to(prevRoomId).emit("car:state", room.carState);
   }
 
   const remaining = Object.keys(room.players).length;
@@ -330,7 +357,7 @@ io.on("connection", (socket) => {
       player.floorLevel = payload.floorLevel;
     }
     if (Number.isFinite(payload.rotY)) player.rotY = payload.rotY;
-    if (payload.state === "ROAMING" || payload.state === "DRIVING") {
+    if (VALID_PLAYER_STATES.has(payload.state)) {
       player.state = payload.state;
     }
 
@@ -363,6 +390,81 @@ io.on("connection", (socket) => {
       z: room.boatTransform.z,
       rotY: room.boatTransform.rotY,
       speed: room.boatTransform.speed,
+    });
+  });
+
+  // 2-seater hub car seat locking & 20Hz authoritative transform relay
+  socket.on("car:enter", (payload = {}, ack) => {
+    const roomId = normalizeRoomId(payload.roomId || socket.data.roomId);
+    const room = rooms[roomId];
+    if (!room || !room.players[socket.id]) return;
+
+    const requested = payload.seat;
+    let assigned = null;
+
+    if (requested === "driver" && room.carState.driverId === null) {
+      room.carState.driverId = socket.id;
+      if (room.carState.passengerId === socket.id) room.carState.passengerId = null;
+      assigned = "CAR_DRIVER";
+    } else if (requested === "passenger" && room.carState.passengerId === null) {
+      room.carState.passengerId = socket.id;
+      if (room.carState.driverId === socket.id) room.carState.driverId = null;
+      assigned = "CAR_PASSENGER";
+    } else if (room.carState.driverId === null) {
+      room.carState.driverId = socket.id;
+      assigned = "CAR_DRIVER";
+    } else if (room.carState.passengerId === null) {
+      room.carState.passengerId = socket.id;
+      assigned = "CAR_PASSENGER";
+    }
+
+    if (assigned) {
+      room.players[socket.id].state = assigned;
+      io.to(roomId).emit("car:state", room.carState);
+      if (typeof ack === "function") ack({ ok: true, seat: assigned, carState: room.carState });
+    } else if (typeof ack === "function") {
+      ack({ ok: false, error: "Car is full." });
+    }
+  });
+
+  socket.on("car:exit", (payload = {}) => {
+    const roomId = normalizeRoomId(payload.roomId || socket.data.roomId);
+    const room = rooms[roomId];
+    if (!room || !room.players[socket.id]) return;
+
+    let changed = false;
+    if (room.carState.driverId === socket.id) {
+      room.carState.driverId = null;
+      changed = true;
+    }
+    if (room.carState.passengerId === socket.id) {
+      room.carState.passengerId = null;
+      changed = true;
+    }
+    room.players[socket.id].state = "ROAMING";
+    if (changed) {
+      io.to(roomId).emit("car:state", room.carState);
+    }
+  });
+
+  socket.on("car:transform", (payload = {}) => {
+    const roomId = normalizeRoomId(payload.roomId || socket.data.roomId);
+    const room = rooms[roomId];
+    if (!room || !room.players[socket.id]) return;
+    if (socket.id !== room.carState.driverId) return;
+
+    if (Number.isFinite(payload.x)) room.carTransform.x = payload.x;
+    if (Number.isFinite(payload.z)) room.carTransform.z = payload.z;
+    if (Number.isFinite(payload.rotY)) room.carTransform.rotY = payload.rotY;
+    if (Number.isFinite(payload.speed)) room.carTransform.speed = payload.speed;
+    if (Number.isFinite(payload.steerAngle)) room.carTransform.steerAngle = payload.steerAngle;
+
+    socket.to(roomId).emit("car:transformed", {
+      x: room.carTransform.x,
+      z: room.carTransform.z,
+      rotY: room.carTransform.rotY,
+      speed: room.carTransform.speed,
+      steerAngle: room.carTransform.steerAngle,
     });
   });
 

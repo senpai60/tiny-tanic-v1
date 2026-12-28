@@ -1,5 +1,12 @@
 import type { BoatBlueprint } from "../config/boatBlueprint";
-import type { GamePhase, PlayerMode, TimeOfDay } from "./useBoatStore";
+import type {
+  GamePhase,
+  HubMode,
+  SelectedRoute,
+  TimeOfDay,
+} from "./useBoatStore";
+
+export type NetworkPlayerState = "ROAMING" | "DRIVING" | "CAR_DRIVER" | "CAR_PASSENGER";
 
 export interface PlayerSnapshot {
   id: string;
@@ -10,12 +17,27 @@ export interface PlayerSnapshot {
   localZ: number;
   floorLevel: 0 | 1 | 2;
   rotY: number;
-  state: PlayerMode;
+  state: NetworkPlayerState;
+}
+
+export interface RoomCarState {
+  driverId: string | null;
+  passengerId: string | null;
+}
+
+export interface CarTransformPayload {
+  x: number;
+  z: number;
+  rotY: number;
+  speed: number;
+  steerAngle: number;
 }
 
 export interface RoomBoatState {
   driverId: string | null;
   gamePhase?: GamePhase;
+  selectedRoute?: SelectedRoute;
+  boatReadyAtDock?: boolean;
   woodColor: string;
   boatName: string;
   timeOfDay: TimeOfDay;
@@ -47,19 +69,11 @@ export interface RemotePlayerMotion {
   localZ: number;
   floorLevel: 0 | 1 | 2;
   rotY: number;
-  state: PlayerMode;
+  state: NetworkPlayerState | HubMode;
 }
 
-/**
- * Non-reactive 60fps remote player targets.
- * Updated directly from Socket.io events and read inside useFrame()
- * to avoid triggering React re-renders every network packet.
- */
 export const remotePlayersRef = new Map<string, RemotePlayerMotion>();
 
-/**
- * Non-reactive 60fps remote boat transform target (used when NOT driving).
- */
 export const remoteBoatRef: BoatTransformPayload = {
   x: 0,
   z: 0,
@@ -67,9 +81,6 @@ export const remoteBoatRef: BoatTransformPayload = {
   speed: 0,
 };
 
-/**
- * Temporary 5-second floating 3D speech bubbles keyed by player socket ID.
- */
 export const chatBubblesRef = new Map<
   string,
   { text: string; expiresAt: number }
