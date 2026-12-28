@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
-import { Sky, Stars } from "@react-three/drei";
+import { Stars } from "@react-three/drei";
 import { getChunksForRoute } from "../../config/chunksConfig";
 import type {
   BuoyConfig,
@@ -18,43 +18,93 @@ import type { TimeOfDay, WorldMap } from "../../store/useBoatStore";
 
 interface TimePreset {
   bg: string;
+  skyTop: string;
   fog: string;
   ambient: number;
   lightPos: [number, number, number];
   lightIntensity: number;
   lightColor: string;
-  sunPosition: [number, number, number];
+  fogRange: { hub: [number, number]; builder: [number, number]; river: [number, number] };
 }
 
 const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
   day: {
-    bg: "#87ceeb",
-    fog: "#b8d9f0",
-    ambient: 0.7,
+    bg: "#c7e2f5",
+    skyTop: "#4f9fd6",
+    fog: "#c7e2f5",
+    ambient: 0.72,
     lightPos: [10, 12, 6],
     lightIntensity: 1.5,
     lightColor: "#fff8e7",
-    sunPosition: [10, 5, 10],
+    fogRange: { hub: [44, 148], builder: [18, 68], river: [14, 52] },
   },
   sunset: {
-    bg: "#2b303a",
-    fog: "#9e8582",
-    ambient: 0.45,
+    bg: "#a87e75",
+    skyTop: "#283044",
+    fog: "#a87e75",
+    ambient: 0.46,
     lightPos: [14, 3, -10],
-    lightIntensity: 1.8,
+    lightIntensity: 1.85,
     lightColor: "#ff9f5a",
-    sunPosition: [14, 1.2, -10],
+    fogRange: { hub: [42, 142], builder: [18, 66], river: [12, 48] },
   },
   night: {
-    bg: "#070b14",
-    fog: "#090e1a",
-    ambient: 0.22,
+    bg: "#091121",
+    skyTop: "#03060e",
+    fog: "#091121",
+    ambient: 0.25,
     lightPos: [-8, 10, -6],
-    lightIntensity: 0.45,
+    lightIntensity: 0.5,
     lightColor: "#94a3b8",
-    sunPosition: [0, -10, 0],
+    fogRange: { hub: [38, 132], builder: [16, 62], river: [10, 44] },
   },
 };
+
+function SkyDome({ topColor, horizonColor }: { topColor: string; horizonColor: string }) {
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: {
+          uTop: { value: new THREE.Color(topColor) },
+          uHorizon: { value: new THREE.Color(horizonColor) },
+        },
+        vertexShader: `
+          varying vec3 vWorldPos;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uTop;
+          uniform vec3 uHorizon;
+          varying vec3 vWorldPos;
+          void main() {
+            float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
+            vec3 col = mix(uHorizon, uTop, pow(h, 0.55));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    [topColor, horizonColor]
+  );
+
+  useEffect(() => {
+    return () => {
+      material.dispose();
+    };
+  }, [material]);
+
+  return (
+    <mesh material={material} scale={[160, 160, 160]}>
+      <sphereGeometry args={[1, 24, 16]} />
+    </mesh>
+  );
+}
 
 const WATER_COLORS: Record<WorldMap, Record<TimeOfDay, string>> = {
   canyon: {
@@ -242,10 +292,30 @@ function WoodenDock({ dock }: { dock: ChunkDock }) {
         distance={10}
         decay={2}
       />
+      {/* Warm flickering lantern reflection pool on the river surface */}
+      <mesh position={[width / 2 + 0.35, 0.03, length / 2 + 0.65]} rotation={[-Math.PI / 2, 0, 0]}>
+        <circleGeometry args={[1.6, 20]} />
+        <meshBasicMaterial
+          color="#fbbf24"
+          transparent
+          opacity={0.14}
+          depthWrite={false}
+        />
+      </mesh>
 
       {/* Optional cozy camp on the adjacent island shelf */}
       {hasCamp && (
         <group position={[-5.2, 1.55, 0.5]}>
+          {/* Campfire water shimmer toward the river channel */}
+          <mesh position={[7.4, -1.52, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[2.8, 22]} />
+            <meshBasicMaterial
+              color="#fb923c"
+              transparent
+              opacity={0.12}
+              depthWrite={false}
+            />
+          </mesh>
           {/* Campfire stone ring */}
           <mesh position={[0, 0.08, 0]}>
             <torusGeometry args={[0.55, 0.12, 6, 10]} />
@@ -481,9 +551,11 @@ function Fireflies({ zStart }: { zStart: number }) {
 function RiverChunk({
   chunk,
   collectedDropIds,
+  isNight,
 }: {
   chunk: RiverChunkConfig;
   collectedDropIds: string[];
+  isNight: boolean;
 }) {
   const showDrop =
     chunk.supplyDrop && !collectedDropIds.includes(chunk.supplyDrop.id);
@@ -516,7 +588,7 @@ function RiverChunk({
       {chunk.buoys?.map((buoy) => (
         <ChannelBuoy key={buoy.id} buoy={buoy} />
       ))}
-      {chunk.hasFireflies && <Fireflies zStart={chunk.zStart} />}
+      {(chunk.hasFireflies || isNight) && <Fireflies zStart={chunk.zStart} />}
       {showDrop && chunk.supplyDrop && (
         <SupplyDropCrate drop={chunk.supplyDrop} />
       )}
@@ -533,6 +605,7 @@ function ChunkStreamer() {
   const selectedRoute = useBoatStore((state) => state.selectedRoute);
   const currentChunkIndex = useBoatStore((state) => state.currentChunkIndex);
   const collectedDropIds = useBoatStore((state) => state.collectedDropIds);
+  const isNight = useBoatStore((state) => state.timeOfDay === "night");
   const worldGroupRef = useRef<THREE.Group>(null);
 
   const activeChunks = useMemo(() => {
@@ -558,6 +631,7 @@ function ChunkStreamer() {
           key={chunk.id}
           chunk={chunk}
           collectedDropIds={collectedDropIds}
+          isNight={isNight}
         />
       ))}
     </group>
@@ -701,20 +775,19 @@ export default function World() {
   const preset = TIME_PRESETS[timeOfDay];
   const waterColor = WATER_COLORS[map][timeOfDay];
   const isNight = timeOfDay === "night";
+  const [fogNear, fogFar] =
+    gamePhase === "HUB_FOREST"
+      ? preset.fogRange.hub
+      : gamePhase === "BOAT_BUILDER"
+        ? preset.fogRange.builder
+        : preset.fogRange.river;
 
   return (
     <>
       <color attach="background" args={[preset.bg]} />
-      <fog
-        attach="fog"
-        args={
-          gamePhase === "HUB_FOREST"
-            ? [preset.fog, 28, 95]
-            : gamePhase === "BOAT_BUILDER"
-              ? [preset.fog, 16, 62]
-              : [preset.fog, 10, 45]
-        }
-      />
+      <fog attach="fog" args={[preset.fog, fogNear, fogFar]} />
+
+      <SkyDome topColor={preset.skyTop} horizonColor={preset.fog} />
 
       <ambientLight intensity={preset.ambient} />
       <directionalLight
@@ -723,11 +796,7 @@ export default function World() {
         color={preset.lightColor}
       />
 
-      {isNight ? (
-        <Stars radius={80} count={3000} factor={4} fade />
-      ) : (
-        <Sky sunPosition={preset.sunPosition} />
-      )}
+      {isNight && <Stars radius={110} depth={40} count={3200} factor={4} fade />}
 
       {/* Hide river cliffs & global water plane inside HUB_FOREST (ForestHub renders its own valley & river!) */}
       {gamePhase === "RIVER_VOYAGE" && <MapScenery map={map} />}

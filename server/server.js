@@ -67,7 +67,17 @@ const VALID_PLAYER_STATES = new Set([
   "CAR_DRIVER",
   "CAR_PASSENGER",
 ]);
-const VALID_PROPS = new Set(["none", "helm", "bed", "stove", "ladder", "stairs", "lantern"]);
+const VALID_PROPS = new Set([
+  "none",
+  "helm",
+  "bed",
+  "stove",
+  "ladder",
+  "stairs",
+  "lantern",
+  "fairy_lights",
+  "campfire_chair",
+]);
 
 /** @type {Record<string, { players: Record<string, any>, boatState: typeof DEFAULT_BOAT_STATE, boatTransform: { x: number, z: number, rotY: number, speed: number } }>} */
 const rooms = {};
@@ -109,7 +119,7 @@ function getOrCreateRoom(roomId) {
       boatState: cloneDefaultBoatState(),
       boatTransform: { x: 0, z: 0, rotY: 0, speed: 0 },
       carState: { driverId: null, passengerId: null },
-      carTransform: { x: 0, z: 20.5, rotY: 0, speed: 0, steerAngle: 0 },
+      carTransform: { x: 0, z: 140.5, rotY: 0, speed: 0, steerAngle: 0 },
     };
   }
   return rooms[roomId];
@@ -407,9 +417,9 @@ io.on("connection", (socket) => {
         room.boatState.boatReadyAtDock
       ) {
         room.carTransform = {
-          x: 9.8,
-          z: -4,
-          rotY: -Math.PI / 2,
+          x: 52.0,
+          z: -20.0,
+          rotY: Math.PI,
           speed: 0,
           steerAngle: 0,
         };
@@ -418,10 +428,10 @@ io.on("connection", (socket) => {
         playerIds.forEach((id, idx) => {
           const zOffset = idx * 1.6;
           spawns[id] = {
-            x: 12.6,
-            z: -1.8 + zOffset,
-            rotY: 0.6,
-            camYaw: 0.6,
+            x: 55.2,
+            z: -16.5 + zOffset,
+            rotY: 0.45,
+            camYaw: 0.45,
           };
           room.players[id].localX = spawns[id].x;
           room.players[id].localY = 0;

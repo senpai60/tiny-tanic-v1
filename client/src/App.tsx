@@ -4,6 +4,7 @@ import ChatDrawer from "./components/ui/ChatDrawer";
 import DriveHUD from "./components/ui/DriveHUD";
 import HubHUD from "./components/ui/HubHUD";
 import LobbyOverlay from "./components/ui/LobbyOverlay";
+import PhaseFade from "./components/ui/PhaseFade";
 import PhaseSwitcher from "./components/ui/PhaseSwitcher";
 import RoomBadge from "./components/ui/RoomBadge";
 
@@ -18,6 +19,7 @@ export default function App() {
       <BuilderToolbar />
       <ChatDrawer />
       <LobbyOverlay />
+      <PhaseFade />
     </main>
   );
 }

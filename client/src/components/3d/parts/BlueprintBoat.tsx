@@ -25,6 +25,7 @@ import type {
 import { emitStatePatch } from "../../../network/socketClient";
 import { useBoatStore } from "../../../store/useBoatStore";
 import { useBuilderToolStore } from "../../../store/builderToolState";
+import { getCedarWoodTextures } from "../../../utils/woodTexture";
 import TrollingMotor from "./TrollingMotor";
 
 const STEAM_OFFSETS = [
@@ -385,6 +386,8 @@ function WallSpanMesh({
     emitStatePatch({ boatBlueprint: useBoatStore.getState().boatBlueprint });
   };
 
+  const woodTextures = useMemo(() => getCedarWoodTextures(), []);
+
   return (
     <group position={groupPos} rotation={[0, rotY, 0]}>
       {/* Solid extruded wall with live holes punched cleanly through */}
@@ -394,7 +397,12 @@ function WallSpanMesh({
         onPointerMove={handleWallPointerMove}
         onPointerUp={handleDragEnd}
       >
-        <meshStandardMaterial color={woodColor} roughness={0.78} />
+        <meshStandardMaterial
+          color={woodColor}
+          map={woodTextures.map}
+          roughnessMap={woodTextures.roughnessMap}
+          roughness={0.86}
+        />
       </mesh>
 
       {/* Window frames, glass panes, selection outline & direct drag handles */}
@@ -821,6 +829,120 @@ function TileLantern({
   );
 }
 
+const FAIRY_BULB_X = [-0.54, -0.32, -0.1, 0.12, 0.34, 0.54] as const;
+
+function TileFairyLights({
+  position,
+  hasRoof,
+}: {
+  position: [number, number, number];
+  hasRoof: boolean;
+}) {
+  const matRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([]);
+  const baseY = hasRoof ? position[1] + FLOOR_HEIGHT - 0.12 : position[1] + 1.85;
+
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    for (let i = 0; i < FAIRY_BULB_X.length; i++) {
+      const m = matRefs.current[i];
+      if (!m) continue;
+      m.emissiveIntensity = 1.9 + Math.sin(t * 2.8 + i * 1.15) * 0.7;
+    }
+  });
+
+  return (
+    <group position={[position[0], 0, position[2]]}>
+      {/* Support poles when placed on an open rooftop/deck without overhead roof */}
+      {!hasRoof &&
+        ([-0.6, 0.6] as const).map((sx) => (
+          <mesh key={sx} position={[sx, position[1] + 0.94, 0]}>
+            <cylinderGeometry args={[0.028, 0.032, 1.88, 6]} />
+            <meshStandardMaterial color="#3b2618" roughness={0.9} />
+          </mesh>
+        ))}
+      {/* Subtle draped string wire */}
+      <mesh position={[0, baseY + 0.02, 0]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.008, 0.008, 1.24, 6]} />
+        <meshStandardMaterial color="#1f2937" roughness={0.8} />
+      </mesh>
+      {/* Warm twinkling string bulbs */}
+      {FAIRY_BULB_X.map((bx, i) => {
+        const sag = -Math.cos((bx / 0.6) * (Math.PI / 2)) * 0.11;
+        return (
+          <mesh key={i} position={[bx, baseY + sag, 0]}>
+            <sphereGeometry args={[0.048, 8, 8]} />
+            <meshStandardMaterial
+              ref={(el) => {
+                matRefs.current[i] = el;
+              }}
+              color="#fff3c4"
+              emissive={i % 2 === 0 ? "#fbbf24" : "#fdba74"}
+              emissiveIntensity={2.2}
+            />
+          </mesh>
+        );
+      })}
+      <pointLight
+        position={[0, baseY - 0.18, 0]}
+        color="#fcd34d"
+        intensity={5.5}
+        distance={7}
+        decay={2}
+      />
+    </group>
+  );
+}
+
+function TileCampfireChair({
+  position,
+}: {
+  position: [number, number, number];
+}) {
+  return (
+    <group position={position} rotation={[0, Math.PI * 0.12, 0]}>
+      {/* Folding wooden X-legs */}
+      {([-0.26, 0.26] as const).map((lx) => (
+        <group key={lx} position={[lx, 0, 0]}>
+          <mesh position={[0, 0.24, 0]} rotation={[0.45, 0, 0]}>
+            <boxGeometry args={[0.05, 0.56, 0.05]} />
+            <meshStandardMaterial color="#5c3a21" roughness={0.88} />
+          </mesh>
+          <mesh position={[0, 0.24, 0]} rotation={[-0.45, 0, 0]}>
+            <boxGeometry args={[0.05, 0.56, 0.05]} />
+            <meshStandardMaterial color="#5c3a21" roughness={0.88} />
+          </mesh>
+          {/* Wooden armrests */}
+          <mesh position={[0, 0.49, 0.02]}>
+            <boxGeometry args={[0.065, 0.045, 0.48]} />
+            <meshStandardMaterial color="#7c5233" roughness={0.82} />
+          </mesh>
+        </group>
+      ))}
+      {/* Backrest posts */}
+      {([-0.26, 0.26] as const).map((lx) => (
+        <mesh key={`b-${lx}`} position={[lx, 0.58, 0.22]} rotation={[-0.22, 0, 0]}>
+          <boxGeometry args={[0.05, 0.62, 0.05]} />
+          <meshStandardMaterial color="#5c3a21" roughness={0.88} />
+        </mesh>
+      ))}
+      {/* Cozy red camp canvas seat & backrest */}
+      <mesh position={[0, 0.34, 0.0]}>
+        <boxGeometry args={[0.5, 0.05, 0.42]} />
+        <meshStandardMaterial color="#b83227" roughness={0.95} />
+      </mesh>
+      <mesh position={[0, 0.62, 0.22]} rotation={[-0.22, 0, 0]}>
+        <boxGeometry args={[0.5, 0.44, 0.05]} />
+        <meshStandardMaterial color="#c94035" roughness={0.95} />
+      </mesh>
+      {/* Cream accent stripe across backrest */}
+      <mesh position={[0, 0.71, 0.198]} rotation={[-0.22, 0, 0]}>
+        <boxGeometry args={[0.5, 0.07, 0.015]} />
+        <meshStandardMaterial color="#f5ebe0" roughness={0.95} />
+      </mesh>
+    </group>
+  );
+}
+
 function SideNameplate({
   name,
   position,
@@ -862,8 +984,10 @@ export default function BlueprintBoat({
   const chickenReady = useBoatStore((state) => state.chickenReady);
   const isActivelyCooking = isCooking || cookingStartedAt !== null;
   const lightOn = useBoatStore((state) => state.props.lantern);
+  const timeOfDay = useBoatStore((state) => state.timeOfDay);
   const isDraggingWindow = useBuilderToolStore((state) => state.isDraggingWindow);
   const setDraggingWindow = useBuilderToolStore((state) => state.setDraggingWindow);
+  const woodTextures = useMemo(() => getCedarWoodTextures(), []);
 
   // Release window drag safely even if pointer is released outside the wall mesh
   useEffect(() => {
@@ -974,7 +1098,12 @@ export default function BlueprintBoat({
           {tile.floor && (
             <mesh position={[cx, cy - 0.08, cz]}>
               <boxGeometry args={[TILE_SIZE, 0.16, TILE_SIZE]} />
-              <meshStandardMaterial color={woodColor} roughness={0.76} />
+              <meshStandardMaterial
+                color={woodColor}
+                map={woodTextures.map}
+                roughnessMap={woodTextures.roughnessMap}
+                roughness={0.84}
+              />
             </mesh>
           )}
 
@@ -1022,6 +1151,15 @@ export default function BlueprintBoat({
               isOn={lightOn}
             />
           )}
+          {tile.prop === "fairy_lights" && (
+            <TileFairyLights
+              position={[cx, cy, cz]}
+              hasRoof={Boolean(tile.roof)}
+            />
+          )}
+          {tile.prop === "campfire_chair" && (
+            <TileCampfireChair position={[cx, cy, cz]} />
+          )}
         </group>
       ))}
 
@@ -1034,6 +1172,22 @@ export default function BlueprintBoat({
       {roofVaults.map((vault) => (
         <BarrelVaultRoof key={vault.id} vault={vault} />
       ))}
+
+      {/* Subtle warm water reflection glow beneath cabin lights in Sunset / Night mode */}
+      {lightOn && timeOfDay !== "day" && (
+        <mesh
+          position={[0, 0.025, bounds.centerZ]}
+          rotation={[-Math.PI / 2, 0, 0]}
+        >
+          <circleGeometry args={[Math.max(bounds.length * 0.48, 3.2), 28]} />
+          <meshBasicMaterial
+            color="#fbbf24"
+            transparent
+            opacity={timeOfDay === "night" ? 0.12 : 0.07}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
 
       {/* Outer side nameplates */}
       <SideNameplate

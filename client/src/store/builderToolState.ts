@@ -16,6 +16,8 @@ export type BuilderTool =
   | "stairs"
   | "ladder"
   | "lantern"
+  | "fairy_lights"
+  | "campfire_chair"
   | "delete";
 
 interface BuilderToolState {

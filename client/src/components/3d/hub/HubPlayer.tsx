@@ -4,8 +4,8 @@ import { Html } from "@react-three/drei";
 import * as THREE from "three";
 import {
   BOAT_YARD_CABIN_BOX,
+  clampToHubRoad,
   FOREST_BOUNDS,
-  FOREST_TREES,
   LANDMARKS,
 } from "../../../config/forestConfig";
 import { emitPlayerMove } from "../../../network/socketClient";
@@ -328,6 +328,14 @@ export default function HubPlayer() {
       const onPierX =
         Math.abs(hubPlayerState.x - LANDMARKS.riverDock.pierX) <
         LANDMARKS.riverDock.pierWidth / 2 - 0.25;
+      const onPier = onPierX && hubPlayerState.z < FOREST_BOUNDS.minZ + 1.2;
+
+      if (!onPier) {
+        const clamped = clampToHubRoad(hubPlayerState.x, hubPlayerState.z, 0.3);
+        hubPlayerState.x = clamped.x;
+        hubPlayerState.z = clamped.z;
+      }
+
       const minZ = onPierX
         ? LANDMARKS.riverDock.pierZEnd + 0.6
         : FOREST_BOUNDS.minZ;
@@ -340,18 +348,6 @@ export default function HubPlayer() {
         minZ,
         Math.min(FOREST_BOUNDS.maxZ, hubPlayerState.z)
       );
-
-      // Push out of forest trees
-      for (const tree of FOREST_TREES) {
-        const dx = hubPlayerState.x - tree.x;
-        const dz = hubPlayerState.z - tree.z;
-        const d = Math.hypot(dx, dz);
-        const minDist = tree.radius + 0.35;
-        if (d < minDist && d > 0.001) {
-          hubPlayerState.x = tree.x + (dx / d) * minDist;
-          hubPlayerState.z = tree.z + (dz / d) * minDist;
-        }
-      }
 
       // Keep outside Boat Yard cabin solid walls (push out along nearest edge)
       const pad = 0.4;

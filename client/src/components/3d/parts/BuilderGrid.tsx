@@ -128,6 +128,8 @@ export default function BuilderGrid() {
       case "stairs":
       case "ladder":
       case "lantern":
+      case "fairy_lights":
+      case "campfire_chair":
         updateBlueprintTile(x, builderFloor, z, { floor: true, prop: activeTool });
         break;
       case "delete":
@@ -266,7 +268,11 @@ export default function BuilderGrid() {
             ? FLOOR_HEIGHT
             : activeTool === "lantern"
               ? 1.1
-              : 0.72;
+              : activeTool === "fairy_lights"
+                ? 2.0
+                : activeTool === "campfire_chair"
+                  ? 0.86
+                  : 0.72;
         return (
           <mesh position={[cx, y + propHeight / 2, cz]}>
             <boxGeometry args={[0.78, propHeight, 0.78]} />

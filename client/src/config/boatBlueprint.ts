@@ -25,7 +25,9 @@ export type PropType =
   | "stove"
   | "ladder"
   | "stairs"
-  | "lantern";
+  | "lantern"
+  | "fairy_lights"
+  | "campfire_chair";
 
 export interface WallConfig {
   type: "solid";

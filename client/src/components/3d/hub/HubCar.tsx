@@ -1,7 +1,11 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import type * as THREE from "three";
-import { BOAT_YARD_CABIN_BOX, FOREST_BOUNDS } from "../../../config/forestConfig";
+import {
+  BOAT_YARD_CABIN_BOX,
+  clampToHubRoad,
+  FOREST_BOUNDS,
+} from "../../../config/forestConfig";
 import { emitCarTransform } from "../../../network/socketClient";
 import { getSteerInput, getThrottleInput } from "../../../store/boatInput";
 import { carPhysics, remoteCarRef } from "../../../store/hubState";
@@ -116,19 +120,42 @@ export default function HubCar() {
       const nextX = carPhysics.x - Math.sin(carPhysics.rotY) * carPhysics.speed * dt;
       const nextZ = carPhysics.z - Math.cos(carPhysics.rotY) * carPhysics.speed * dt;
 
-      carPhysics.x = Math.max(FOREST_BOUNDS.minX + 2, Math.min(FOREST_BOUNDS.maxX - 2, nextX));
-      carPhysics.z = Math.max(FOREST_BOUNDS.minZ + 2, Math.min(FOREST_BOUNDS.maxZ - 2, nextZ));
+      // Soft spline-corridor roadside boundary keeps the Jeep on the scenic road & clearings
+      const clamped = clampToHubRoad(nextX, nextZ, 1.0);
+      carPhysics.x = Math.max(
+        FOREST_BOUNDS.minX + 2,
+        Math.min(FOREST_BOUNDS.maxX - 2, clamped.x)
+      );
+      carPhysics.z = Math.max(
+        FOREST_BOUNDS.minZ + 2,
+        Math.min(FOREST_BOUNDS.maxZ - 2, clamped.z)
+      );
+      if (clamped.clamped) {
+        carPhysics.speed *= 0.86;
+      }
 
-      // Keep car outside Boat Yard cabin footprint
+      // Keep car outside Boat Yard cabin footprint (push out along nearest edge)
       const pad = 1.6;
+      const minCX = BOAT_YARD_CABIN_BOX.minX - pad;
+      const maxCX = BOAT_YARD_CABIN_BOX.maxX + pad;
+      const minCZ = BOAT_YARD_CABIN_BOX.minZ - pad;
+      const maxCZ = BOAT_YARD_CABIN_BOX.maxZ + pad;
       if (
-        carPhysics.x > BOAT_YARD_CABIN_BOX.minX - pad &&
-        carPhysics.x < BOAT_YARD_CABIN_BOX.maxX + pad &&
-        carPhysics.z > BOAT_YARD_CABIN_BOX.minZ - pad &&
-        carPhysics.z < BOAT_YARD_CABIN_BOX.maxZ + pad
+        carPhysics.x > minCX &&
+        carPhysics.x < maxCX &&
+        carPhysics.z > minCZ &&
+        carPhysics.z < maxCZ
       ) {
-        carPhysics.x = BOAT_YARD_CABIN_BOX.minX - pad;
-        carPhysics.speed *= 0.2;
+        const dL = Math.abs(carPhysics.x - minCX);
+        const dR = Math.abs(maxCX - carPhysics.x);
+        const dN = Math.abs(carPhysics.z - minCZ);
+        const dS = Math.abs(maxCZ - carPhysics.z);
+        const m = Math.min(dL, dR, dN, dS);
+        if (m === dL) carPhysics.x = minCX;
+        else if (m === dR) carPhysics.x = maxCX;
+        else if (m === dN) carPhysics.z = minCZ;
+        else carPhysics.z = maxCZ;
+        carPhysics.speed *= 0.25;
       }
 
       remoteCarRef.x = carPhysics.x;
@@ -205,15 +232,38 @@ export default function HubCar() {
         <meshStandardMaterial color="#1f2937" roughness={0.6} />
       </mesh>
       {([-0.68, 0.68] as const).map((hx) => (
-        <mesh key={hx} position={[hx, 0.9, -1.92]}>
-          <sphereGeometry args={[0.14, 10, 10]} />
-          <meshStandardMaterial
-            color="#fef9c3"
-            emissive="#fde047"
-            emissiveIntensity={1.6}
-          />
-        </mesh>
+        <group key={hx} position={[hx, 0.88, -1.91]}>
+          {/* Compact flush warm headlight lens (no bright floating sphere!) */}
+          <mesh>
+            <boxGeometry args={[0.26, 0.16, 0.06]} />
+            <meshStandardMaterial
+              color="#fff9db"
+              emissive="#fde047"
+              emissiveIntensity={1.6}
+            />
+          </mesh>
+          {/* Soft downward-angled additive cone illuminating the road ahead */}
+          <mesh position={[0, -0.44, -3.4]} rotation={[Math.PI / 2 + 0.16, 0, 0]}>
+            <coneGeometry args={[1.35, 6.8, 12, 1, true]} />
+            <meshBasicMaterial
+              color="#fef3c7"
+              transparent
+              opacity={0.055}
+              depthWrite={false}
+              blending={2}
+              side={2}
+            />
+          </mesh>
+        </group>
       ))}
+      {/* Subtle soft road glow right ahead of the bumper */}
+      <pointLight
+        position={[0, 0.9, -4.8]}
+        color="#fde68a"
+        intensity={9}
+        distance={13}
+        decay={2}
+      />
       {/* Open-top windshield frame */}
       <mesh position={[0, 1.5, -0.45]}>
         <boxGeometry args={[1.92, 0.72, 0.08]} />

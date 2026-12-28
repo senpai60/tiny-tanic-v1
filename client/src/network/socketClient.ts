@@ -353,8 +353,8 @@ export async function joinRoom(
             resetHubPlayerTo(
               LANDMARKS.boatYard.returnPlayerPos.x,
               LANDMARKS.boatYard.returnPlayerPos.z + playerIndex * 1.6,
-              0.6,
-              0.6
+              LANDMARKS.boatYard.returnCamYaw,
+              LANDMARKS.boatYard.returnCamYaw
             );
           } else {
             resetHubPlayerTo(

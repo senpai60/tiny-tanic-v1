@@ -39,6 +39,8 @@ const PROP_TOOLS: Array<{ id: BuilderTool; label: string }> = [
   { id: "bed", label: "Bed" },
   { id: "stove", label: "Stove" },
   { id: "lantern", label: "Lantern" },
+  { id: "fairy_lights", label: "Fairy Lights" },
+  { id: "campfire_chair", label: "Camp Chair" },
 ];
 
 const chipStyle = (active: boolean, danger = false) => ({
@@ -226,8 +228,8 @@ export default function BuilderToolbar() {
     // (When connected, server broadcasts `hub:spawn` to sync BOTH players identically!)
     hubPlayerState.x = LANDMARKS.boatYard.returnPlayerPos.x;
     hubPlayerState.z = LANDMARKS.boatYard.returnPlayerPos.z;
-    hubPlayerState.rotY = 0.6;
-    hubPlayerState.camYaw = 0.6;
+    hubPlayerState.rotY = LANDMARKS.boatYard.returnCamYaw;
+    hubPlayerState.camYaw = LANDMARKS.boatYard.returnCamYaw;
     resetHubCarTo(
       LANDMARKS.boatYard.parkingPos.x,
       LANDMARKS.boatYard.parkingPos.z,

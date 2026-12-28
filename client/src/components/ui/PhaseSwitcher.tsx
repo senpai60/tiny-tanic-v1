@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { emitStatePatch, requestCarExit } from "../../network/socketClient";
 import { resetBoatInput } from "../../store/boatInput";
 import { useBoatStore } from "../../store/useBoatStore";
@@ -11,15 +12,34 @@ const PHASES: Array<{ id: GamePhase; label: string }> = [
 ];
 
 /**
- * Compact top-right dev phase switcher so all 3 phases can be tested instantly.
+ * Dev phase switcher hidden by default for a clean, immersive UI.
+ * Toggle visibility anytime with Shift + D.
  */
 export default function PhaseSwitcher() {
   const hasEntered = useMultiplayerStore((state) => state.hasEntered);
   const gamePhase = useBoatStore((state) => state.gamePhase);
   const setField = useBoatStore((state) => state.setField);
   const setPlayerMode = useBoatStore((state) => state.setPlayerMode);
+  const [visible, setVisible] = useState(false);
 
-  if (!hasEntered) return null;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTextInput =
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLInputElement ||
+        Boolean(target?.isContentEditable);
+      if (isTextInput) return;
+
+      if (e.shiftKey && (e.code === "KeyD" || e.key === "D")) {
+        setVisible((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  if (!hasEntered || !visible) return null;
 
   const switchPhase = (next: GamePhase) => {
     if (next === gamePhase) return;
