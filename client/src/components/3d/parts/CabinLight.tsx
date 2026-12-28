@@ -1,3 +1,5 @@
+import { BOAT_DIMS } from "../../../config/boatDimensions";
+
 export interface CabinLightProps {
   isOn: boolean;
   position?: [number, number, number];
@@ -5,7 +7,7 @@ export interface CabinLightProps {
 
 export default function CabinLight({
   isOn,
-  position = [0, 1.7, 0.1],
+  position = [0, BOAT_DIMS.cabin.height, 0.2],
 }: CabinLightProps) {
   return (
     <group position={position}>

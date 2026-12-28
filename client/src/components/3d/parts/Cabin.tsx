@@ -1,4 +1,5 @@
 import { Text } from "@react-three/drei";
+import { BOAT_DIMS } from "../../../config/boatDimensions";
 import type { RoofStyle, WindowStyle } from "../../../store/useBoatStore";
 import CabinLight from "./CabinLight";
 import CabinRoof from "./CabinRoof";
@@ -29,34 +30,34 @@ function CabinWindow({
       {style === "round" ? (
         <>
           <mesh rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.28, 0.28, 0.11, 20]} />
+            <cylinderGeometry args={[0.36, 0.36, 0.13, 22]} />
             <meshStandardMaterial color="#3b2618" roughness={0.6} />
           </mesh>
           <mesh rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.22, 0.22, 0.125, 20]} />
+            <cylinderGeometry args={[0.29, 0.29, 0.145, 22]} />
             <meshStandardMaterial
               color="#93c5fd"
               roughness={0.15}
               metalness={0.2}
               transparent
-              opacity={0.75}
+              opacity={0.72}
             />
           </mesh>
         </>
       ) : (
         <>
           <mesh>
-            <boxGeometry args={[0.11, 0.56, 0.66]} />
+            <boxGeometry args={[0.13, 0.7, 0.84]} />
             <meshStandardMaterial color="#3b2618" roughness={0.6} />
           </mesh>
           <mesh>
-            <boxGeometry args={[0.125, 0.44, 0.54]} />
+            <boxGeometry args={[0.145, 0.56, 0.7]} />
             <meshStandardMaterial
               color="#93c5fd"
               roughness={0.15}
               metalness={0.2}
               transparent
-              opacity={0.75}
+              opacity={0.72}
             />
           </mesh>
         </>
@@ -66,58 +67,61 @@ function CabinWindow({
 }
 
 function FrontWindshield({ woodColor }: { woodColor: string }) {
-  // Front wall at local z=-1.26 (world z=-1.9), width=2.2 (-1.1..+1.1), height=1.7 (0..1.7)
-  // Real see-through cutout opening: x=-0.75..+0.75 (1.50m wide), y=0.78..1.46 (0.68m tall)
+  // Cabin width = 3.2 (-1.6..+1.6), height = 2.3 (0..2.3), front wall at local z = -1.85
+  // Wide clear cutout opening: x = -1.12..+1.12 (2.24m), y = 0.92..1.86 (0.94m)
+  const frontZ = -(BOAT_DIMS.cabin.length / 2 - BOAT_DIMS.cabin.wallThickness / 2);
+  const t = BOAT_DIMS.cabin.wallThickness;
+
   return (
     <group>
-      {/* Bottom front wall */}
-      <mesh position={[0, 0.39, -1.26]}>
-        <boxGeometry args={[2.2, 0.78, 0.08]} />
+      {/* Bottom front wall (y: 0 -> 0.92) */}
+      <mesh position={[0, 0.46, frontZ]}>
+        <boxGeometry args={[3.2, 0.92, t]} />
         <meshStandardMaterial color={woodColor} roughness={0.78} />
       </mesh>
-      {/* Top front header */}
-      <mesh position={[0, 1.58, -1.26]}>
-        <boxGeometry args={[2.2, 0.24, 0.08]} />
+      {/* Top front header (y: 1.86 -> 2.30) */}
+      <mesh position={[0, 2.08, frontZ]}>
+        <boxGeometry args={[3.2, 0.44, t]} />
         <meshStandardMaterial color={woodColor} roughness={0.78} />
       </mesh>
-      {/* Left front pillar */}
-      <mesh position={[-0.925, 1.12, -1.26]}>
-        <boxGeometry args={[0.35, 0.68, 0.08]} />
+      {/* Left front pillar (x: -1.60 -> -1.12) */}
+      <mesh position={[-1.36, 1.39, frontZ]}>
+        <boxGeometry args={[0.48, 0.94, t]} />
         <meshStandardMaterial color={woodColor} roughness={0.78} />
       </mesh>
-      {/* Right front pillar */}
-      <mesh position={[0.925, 1.12, -1.26]}>
-        <boxGeometry args={[0.35, 0.68, 0.08]} />
+      {/* Right front pillar (x: +1.12 -> +1.60) */}
+      <mesh position={[1.36, 1.39, frontZ]}>
+        <boxGeometry args={[0.48, 0.94, t]} />
         <meshStandardMaterial color={woodColor} roughness={0.78} />
       </mesh>
 
       {/* Dark wood windshield frame trim */}
-      <mesh position={[0, 1.46, -1.26]}>
-        <boxGeometry args={[1.56, 0.05, 0.11]} />
+      <mesh position={[0, 1.86, frontZ]}>
+        <boxGeometry args={[2.32, 0.06, 0.13]} />
         <meshStandardMaterial color="#3b2618" roughness={0.6} />
       </mesh>
-      <mesh position={[0, 0.78, -1.26]}>
-        <boxGeometry args={[1.56, 0.05, 0.12]} />
+      <mesh position={[0, 0.92, frontZ]}>
+        <boxGeometry args={[2.32, 0.06, 0.14]} />
         <meshStandardMaterial color="#3b2618" roughness={0.6} />
       </mesh>
-      <mesh position={[-0.75, 1.12, -1.26]}>
-        <boxGeometry args={[0.05, 0.63, 0.11]} />
+      <mesh position={[-1.12, 1.39, frontZ]}>
+        <boxGeometry args={[0.06, 0.88, 0.13]} />
         <meshStandardMaterial color="#3b2618" roughness={0.6} />
       </mesh>
-      <mesh position={[0.75, 1.12, -1.26]}>
-        <boxGeometry args={[0.05, 0.63, 0.11]} />
+      <mesh position={[1.12, 1.39, frontZ]}>
+        <boxGeometry args={[0.06, 0.88, 0.13]} />
         <meshStandardMaterial color="#3b2618" roughness={0.6} />
       </mesh>
 
-      {/* Clear see-through windshield glass (depthWrite=false avoids sorting artifacts over water/cliffs) */}
-      <mesh position={[0, 1.12, -1.26]}>
-        <boxGeometry args={[1.45, 0.63, 0.015]} />
+      {/* Clear see-through windshield glass */}
+      <mesh position={[0, 1.39, frontZ]}>
+        <boxGeometry args={[2.18, 0.88, 0.015]} />
         <meshStandardMaterial
           color="#e0f2fe"
           roughness={0.08}
           metalness={0.1}
           transparent
-          opacity={0.22}
+          opacity={0.2}
           depthWrite={false}
         />
       </mesh>
@@ -136,30 +140,29 @@ function BoatNameplate({
 }) {
   return (
     <group position={position} rotation={rotation}>
-      {/* Dark wood plaque backing sitting proud of outer cabin wall */}
       <mesh>
-        <boxGeometry args={[0.88, 0.24, 0.02]} />
+        <boxGeometry args={[1.22, 0.34, 0.024]} />
         <meshStandardMaterial color="#2b1b12" roughness={0.6} />
       </mesh>
-      {/* Subtle brass corner studs */}
       {(
         [
-          [-0.39, 0.08],
-          [0.39, 0.08],
-          [-0.39, -0.08],
-          [0.39, -0.08],
+          [-0.55, 0.12],
+          [0.55, 0.12],
+          [-0.55, -0.12],
+          [0.55, -0.12],
         ] as const
       ).map(([x, y], i) => (
-        <mesh key={i} position={[x, y, 0.012]}>
-          <sphereGeometry args={[0.012, 8, 8]} />
+        <mesh key={i} position={[x, y, 0.015]}>
+          <sphereGeometry args={[0.016, 8, 8]} />
           <meshStandardMaterial color="#d4a64a" metalness={0.8} roughness={0.25} />
         </mesh>
       ))}
-      {/* Crisp custom boat name text */}
       <Text
-        position={[0, 0, 0.014]}
-        fontSize={0.105}
-        maxWidth={0.74}
+        position={[0, 0, 0.017]}
+        fontSize={0.145}
+        letterSpacing={0.05}
+        lineHeight={1}
+        maxWidth={1.1}
         color="#f5d08a"
         anchorX="center"
         anchorY="middle"
@@ -178,39 +181,43 @@ export default function Cabin({
   solarPanel = false,
   lightOn = true,
 }: CabinProps) {
+  const { width, length, height, wallThickness, centerZ } = BOAT_DIMS.cabin;
+  const sideWallX = width / 2 - wallThickness / 2; // 1.55
+  const sideWallLen = length - wallThickness; // 3.70
+  const sideWallZ = wallThickness / 2; // +0.05 (butt joint cleanly behind front wall)
+  const nameplateX = width / 2 + 0.012; // 1.612
+
   return (
-    // Pivot sits at deck surface y=0.45, centered over cabin footprint Z=-1.9 to +0.7
-    // Width(X)=2.2 (-1.1 to +1.1), Length(Z)=2.6, Height(Y)=1.7 (top at y=2.15)
-    // Rear wall (local z=+1.3, world z=+0.7) is intentionally left OPEN.
-    <group position={[0, 0.45, -0.6]}>
-      {/* Front wall (world z=-1.9) with real see-through windshield cutout */}
+    // Pivot sits at deck surface y=0.45, centered over cabin footprint Z=-2.8 to +1.0
+    // Rear wall (local z=+1.9, world z=+1.0) is intentionally left OPEN.
+    <group position={[0, BOAT_DIMS.deck.topY, centerZ]}>
       <FrontWindshield woodColor={woodColor} />
 
-      {/* Left wall (world x=-1.1) */}
-      <mesh position={[-1.06, 0.85, 0.04]}>
-        <boxGeometry args={[0.08, 1.7, 2.52]} />
+      {/* Left wall */}
+      <mesh position={[-sideWallX, height / 2, sideWallZ]}>
+        <boxGeometry args={[wallThickness, height, sideWallLen]} />
         <meshStandardMaterial color={woodColor} roughness={0.78} />
       </mesh>
 
-      {/* Right wall (world x=+1.1) */}
-      <mesh position={[1.06, 0.85, 0.04]}>
-        <boxGeometry args={[0.08, 1.7, 2.52]} />
+      {/* Right wall */}
+      <mesh position={[sideWallX, height / 2, sideWallZ]}>
+        <boxGeometry args={[wallThickness, height, sideWallLen]} />
         <meshStandardMaterial color={woodColor} roughness={0.78} />
       </mesh>
 
-      {/* Side windows (left, right) */}
-      <CabinWindow style={windowStyle} position={[-1.06, 1.05, -0.1]} />
-      <CabinWindow style={windowStyle} position={[1.06, 1.05, -0.1]} />
+      {/* Side windows */}
+      <CabinWindow style={windowStyle} position={[-sideWallX, 1.35, -0.25]} />
+      <CabinWindow style={windowStyle} position={[sideWallX, 1.35, -0.25]} />
 
-      {/* Outer side wall boat nameplates (rear half, clear of side windows) */}
+      {/* Outer side wall boat nameplates (rear half, clear of windows) */}
       <BoatNameplate
         name={boatName}
-        position={[-1.11, 1.02, 0.76]}
+        position={[-nameplateX, 1.32, 1.05]}
         rotation={[0, -Math.PI / 2, 0]}
       />
       <BoatNameplate
         name={boatName}
-        position={[1.11, 1.02, 0.76]}
+        position={[nameplateX, 1.32, 1.05]}
         rotation={[0, Math.PI / 2, 0]}
       />
 

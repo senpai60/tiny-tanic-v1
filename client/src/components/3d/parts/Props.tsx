@@ -1,19 +1,31 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import type * as THREE from "three";
+import { BOAT_DIMS } from "../../../config/boatDimensions";
 import { useBoatStore } from "../../../store/useBoatStore";
 
 // All positions inside this component are cabin-local:
-// Cabin origin is [0, 0.45, -0.6], so local y = 0 is the deck top (world y = 0.45).
-// Countertop top is local y = 0.65 (world y = 1.10), per boat.md.
+// Cabin origin is [0, BOAT_DIMS.deck.topY, BOAT_DIMS.cabin.centerZ].
+// Convert boat-local Z to cabin-local Z by subtracting BOAT_DIMS.cabin.centerZ.
+
+const BED_LOCAL_X = BOAT_DIMS.bed.centerX;
+const BED_LOCAL_Z = BOAT_DIMS.bed.centerZ - BOAT_DIMS.cabin.centerZ;
+const BED_W = BOAT_DIMS.bed.width;
+const BED_L = BOAT_DIMS.bed.length;
+
+const CTR_LOCAL_X = BOAT_DIMS.counter.centerX;
+const CTR_LOCAL_Z = BOAT_DIMS.counter.centerZ - BOAT_DIMS.cabin.centerZ;
+const CTR_W = BOAT_DIMS.counter.width;
+const CTR_L = BOAT_DIMS.counter.length;
+const CTR_H = BOAT_DIMS.counter.height; // 0.72 -> world y = 1.17
 
 const STEAM_COUNT = 6;
 const STEAM_BASE_OFFSETS: ReadonlyArray<{ x: number; z: number; phase: number }> = [
-  { x: -0.04, z: 0.02, phase: 0.0 },
-  { x: 0.05, z: -0.03, phase: 0.17 },
-  { x: 0.0, z: 0.05, phase: 0.33 },
-  { x: -0.05, z: -0.04, phase: 0.5 },
-  { x: 0.04, z: 0.04, phase: 0.67 },
+  { x: -0.05, z: 0.02, phase: 0.0 },
+  { x: 0.06, z: -0.03, phase: 0.17 },
+  { x: 0.0, z: 0.06, phase: 0.33 },
+  { x: -0.06, z: -0.04, phase: 0.5 },
+  { x: 0.05, z: 0.05, phase: 0.67 },
   { x: 0.01, z: -0.01, phase: 0.83 },
 ];
 
@@ -29,17 +41,14 @@ function SteamPuffs({ position }: { position: [number, number, number] }) {
       const cfg = STEAM_BASE_OFFSETS[i];
       if (!mesh || !mat) continue;
 
-      // Looping normalized progress 0 -> 1
       const progress = (t * 0.42 + cfg.phase) % 1;
       mesh.position.set(
-        cfg.x + Math.sin(t * 1.8 + i * 1.4) * 0.045,
-        progress * 0.62,
-        cfg.z + Math.cos(t * 1.5 + i * 1.9) * 0.04
+        cfg.x + Math.sin(t * 1.8 + i * 1.4) * 0.055,
+        progress * 0.72,
+        cfg.z + Math.cos(t * 1.5 + i * 1.9) * 0.05
       );
-      const scale = 0.45 + progress * 0.95;
+      const scale = 0.5 + progress * 1.05;
       mesh.scale.setScalar(scale);
-
-      // Soft fade-in at bottom and fade-out as it rises
       mat.opacity = Math.sin(progress * Math.PI) * 0.42;
     }
   });
@@ -53,7 +62,7 @@ function SteamPuffs({ position }: { position: [number, number, number] }) {
             puffRefs.current[i] = el;
           }}
         >
-          <sphereGeometry args={[0.075, 10, 10]} />
+          <sphereGeometry args={[0.085, 10, 10]} />
           <meshStandardMaterial
             ref={(el) => {
               matRefs.current[i] = el;
@@ -71,44 +80,51 @@ function SteamPuffs({ position }: { position: [number, number, number] }) {
 }
 
 function CozyBed() {
+  const matW = BED_W - 0.06; // 0.94
+  const matL = BED_L - 0.07; // 1.98
+  const blanketLen = 1.34;
+  const blanketCenterZ = matL / 2 - blanketLen / 2 + 0.02; // overhangs rear +0.02 cleanly
+  const drapeX = matW / 2 + 0.01; // flush outside mattress right edge
+  const footDrapeZ = matL / 2 + 0.01; // flush outside mattress rear edge
+
   return (
-    <group position={[-0.55, 0, -0.2]}>
-      {/* Wooden bed base (y: 0 -> 0.16, z: -0.94 -> +0.94) */}
-      <mesh position={[0, 0.08, 0]}>
-        <boxGeometry args={[0.86, 0.16, 1.88]} />
+    <group position={[BED_LOCAL_X, 0, BED_LOCAL_Z]}>
+      {/* Wooden bed base (y: 0 -> 0.18) */}
+      <mesh position={[0, 0.09, 0]}>
+        <boxGeometry args={[BED_W, 0.18, BED_L]} />
         <meshStandardMaterial color="#5c3a21" roughness={0.85} />
       </mesh>
 
-      {/* Cream mattress (y: 0.16 -> 0.30, x: -0.40 -> +0.40, z: -0.91 -> +0.91) */}
-      <mesh position={[0, 0.23, 0]}>
-        <boxGeometry args={[0.8, 0.14, 1.82]} />
+      {/* Cream mattress (y: 0.18 -> 0.34, strictly zero overlap with blanket) */}
+      <mesh position={[0, 0.26, 0]}>
+        <boxGeometry args={[matW, 0.16, matL]} />
         <meshStandardMaterial color="#f2ece1" roughness={0.92} />
       </mesh>
 
-      {/* Red blanket top — sits cleanly ON TOP of mattress (y: 0.30 -> 0.34, zero overlap) */}
-      <mesh position={[0, 0.32, 0.31]}>
-        <boxGeometry args={[0.84, 0.04, 1.24]} />
+      {/* Red blanket top (y: 0.34 -> 0.385) */}
+      <mesh position={[0, 0.3625, blanketCenterZ]}>
+        <boxGeometry args={[matW + 0.04, 0.045, blanketLen]} />
         <meshStandardMaterial color="#b83227" roughness={0.95} />
       </mesh>
-      {/* Draped blanket side on the aisle edge (x: 0.40 -> 0.42, y: 0.17 -> 0.30) */}
-      <mesh position={[0.41, 0.235, 0.31]}>
-        <boxGeometry args={[0.02, 0.13, 1.24]} />
+      {/* Draped blanket edge on aisle side (+X) */}
+      <mesh position={[drapeX, 0.265, blanketCenterZ]}>
+        <boxGeometry args={[0.02, 0.15, blanketLen]} />
         <meshStandardMaterial color="#a62b21" roughness={0.95} />
       </mesh>
-      {/* Draped blanket end facing the open rear (z: 0.91 -> 0.93, stops at aisle drape x=0.40) */}
-      <mesh position={[-0.01, 0.235, 0.92]}>
-        <boxGeometry args={[0.82, 0.13, 0.02]} />
+      {/* Draped blanket foot edge facing open rear (+Z), stops cleanly at aisle drape */}
+      <mesh position={[-0.01, 0.265, footDrapeZ]}>
+        <boxGeometry args={[matW + 0.02, 0.15, 0.02]} />
         <meshStandardMaterial color="#a62b21" roughness={0.95} />
       </mesh>
-      {/* Folded blanket cuff resting cleanly ON TOP of blanket (y: 0.34 -> 0.376) */}
-      <mesh position={[0, 0.358, -0.22]}>
-        <boxGeometry args={[0.84, 0.036, 0.18]} />
+      {/* Folded blanket cuff cleanly on top of blanket (y: 0.385 -> 0.425) */}
+      <mesh position={[0, 0.405, blanketCenterZ - blanketLen / 2 + 0.1]}>
+        <boxGeometry args={[matW + 0.04, 0.04, 0.2]} />
         <meshStandardMaterial color="#d14236" roughness={0.95} />
       </mesh>
 
-      {/* Pillow resting cleanly above mattress (min corner y ≈ 0.303 > 0.30) */}
-      <mesh position={[0, 0.362, -0.66]} rotation={[0.08, 0, 0]}>
-        <boxGeometry args={[0.6, 0.09, 0.34]} />
+      {/* Pillow resting cleanly above mattress (min corner y ≈ 0.344 > 0.34) */}
+      <mesh position={[0, 0.41, -matL / 2 + 0.28]} rotation={[0.08, 0, 0]}>
+        <boxGeometry args={[0.7, 0.1, 0.38]} />
         <meshStandardMaterial color="#f8f4ec" roughness={0.95} />
       </mesh>
     </group>
@@ -116,36 +132,41 @@ function CozyBed() {
 }
 
 function KitchenCabinet() {
+  const slabH = 0.06;
+  const bodyH = CTR_H - slabH; // 0.66
+  const bodyW = CTR_W - 0.06; // 0.72
+  const bodyL = CTR_L - 0.08; // 1.77
+
   return (
-    <group position={[0.65, 0, -0.35]}>
-      {/* Wooden cabinet body (y: 0 -> 0.60) */}
-      <mesh position={[0, 0.3, 0]}>
-        <boxGeometry args={[0.62, 0.6, 1.44]} />
+    <group position={[CTR_LOCAL_X, 0, CTR_LOCAL_Z]}>
+      {/* Wooden cabinet body (y: 0 -> 0.66) */}
+      <mesh position={[0, bodyH / 2, 0]}>
+        <boxGeometry args={[bodyW, bodyH, bodyL]} />
         <meshStandardMaterial color="#6b4423" roughness={0.85} />
       </mesh>
 
       {/* Recessed cabinet doors facing the aisle (-X) */}
-      <mesh position={[-0.315, 0.27, -0.34]}>
-        <boxGeometry args={[0.02, 0.44, 0.58]} />
+      <mesh position={[-(bodyW / 2 + 0.01), bodyH * 0.46, -bodyL * 0.24]}>
+        <boxGeometry args={[0.02, 0.5, 0.72]} />
         <meshStandardMaterial color="#59361a" roughness={0.85} />
       </mesh>
-      <mesh position={[-0.315, 0.27, 0.34]}>
-        <boxGeometry args={[0.02, 0.44, 0.58]} />
+      <mesh position={[-(bodyW / 2 + 0.01), bodyH * 0.46, bodyL * 0.24]}>
+        <boxGeometry args={[0.02, 0.5, 0.72]} />
         <meshStandardMaterial color="#59361a" roughness={0.85} />
       </mesh>
-      {/* Small brushed-metal door knobs */}
-      <mesh position={[-0.335, 0.36, -0.1]}>
-        <sphereGeometry args={[0.022, 10, 10]} />
+      {/* Brushed-metal door knobs */}
+      <mesh position={[-(bodyW / 2 + 0.03), bodyH * 0.6, -0.11]}>
+        <sphereGeometry args={[0.025, 10, 10]} />
         <meshStandardMaterial color="#d4d4d8" metalness={0.75} roughness={0.25} />
       </mesh>
-      <mesh position={[-0.335, 0.36, 0.1]}>
-        <sphereGeometry args={[0.022, 10, 10]} />
+      <mesh position={[-(bodyW / 2 + 0.03), bodyH * 0.6, 0.11]}>
+        <sphereGeometry args={[0.025, 10, 10]} />
         <meshStandardMaterial color="#d4d4d8" metalness={0.75} roughness={0.25} />
       </mesh>
 
-      {/* Countertop slab (y: 0.60 -> 0.65, matches world y = 1.10) */}
-      <mesh position={[0, 0.625, 0]}>
-        <boxGeometry args={[0.68, 0.05, 1.52]} />
+      {/* Countertop slab (top strictly at CTR_H = 0.72 -> world y = 1.17) */}
+      <mesh position={[0, bodyH + slabH / 2, 0]}>
+        <boxGeometry args={[CTR_W, slabH, CTR_L]} />
         <meshStandardMaterial color="#c89b6e" roughness={0.68} />
       </mesh>
     </group>
@@ -162,45 +183,35 @@ function ButaneStove({ isCooking }: { isCooking: boolean }) {
   });
 
   return (
-    <group position={[0.64, 0.65, -0.1]}>
-      {/* Main portable stove chassis */}
-      <mesh position={[0, 0.03, 0]}>
-        <boxGeometry args={[0.38, 0.06, 0.44]} />
+    <group position={[CTR_LOCAL_X, CTR_H, CTR_LOCAL_Z + 0.28]}>
+      <mesh position={[0, 0.035, 0]}>
+        <boxGeometry args={[0.44, 0.07, 0.5]} />
         <meshStandardMaterial color="#2d3436" metalness={0.4} roughness={0.45} />
       </mesh>
-
-      {/* Butane canister cover bay */}
-      <mesh position={[0, 0.066, -0.15]}>
-        <boxGeometry args={[0.34, 0.014, 0.11]} />
+      <mesh position={[0, 0.077, -0.17]}>
+        <boxGeometry args={[0.39, 0.015, 0.12]} />
         <meshStandardMaterial color="#475569" metalness={0.35} roughness={0.5} />
       </mesh>
-
-      {/* Control knob facing the aisle (-X) */}
-      <mesh position={[-0.2, 0.032, -0.14]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[0.022, 0.022, 0.024, 12]} />
+      <mesh position={[-0.23, 0.036, -0.16]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.025, 0.025, 0.026, 12]} />
         <meshStandardMaterial color="#e11d48" roughness={0.4} />
       </mesh>
-
-      {/* Burner grate ring */}
-      <mesh position={[0, 0.068, 0.04]} rotation={[-Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.105, 0.012, 8, 20]} />
+      <mesh position={[0, 0.078, 0.05]} rotation={[-Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.12, 0.013, 8, 20]} />
         <meshStandardMaterial color="#1e293b" metalness={0.6} roughness={0.4} />
       </mesh>
-
-      {/* Burner head */}
-      <mesh position={[0, 0.064, 0.04]}>
-        <cylinderGeometry args={[0.055, 0.055, 0.012, 14]} />
+      <mesh position={[0, 0.074, 0.05]}>
+        <cylinderGeometry args={[0.062, 0.062, 0.012, 14]} />
         <meshStandardMaterial color="#64748b" metalness={0.7} roughness={0.3} />
       </mesh>
 
-      {/* Blue butane flame ring while cooking */}
       {isCooking && (
         <mesh
           ref={flameRef}
-          position={[0, 0.072, 0.04]}
+          position={[0, 0.082, 0.05]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
-          <torusGeometry args={[0.062, 0.014, 8, 16]} />
+          <torusGeometry args={[0.072, 0.015, 8, 16]} />
           <meshStandardMaterial
             color="#7dd3fc"
             emissive="#38bdf8"
@@ -221,50 +232,41 @@ function ChickenPot({
   hasStove: boolean;
   isCooking: boolean;
 }) {
-  // Rest on stove grate when stove is present; otherwise directly on countertop (local y = 0.65)
-  const potY = hasStove ? 0.728 : 0.65;
-  const potZ = hasStove ? -0.06 : -0.1;
+  const potY = hasStove ? CTR_H + 0.09 : CTR_H;
+  const potZ = hasStove ? CTR_LOCAL_Z + 0.33 : CTR_LOCAL_Z + 0.28;
 
   return (
-    <group position={[0.64, potY, potZ]}>
-      {/* Pot body */}
-      <mesh position={[0, 0.075, 0]}>
-        <cylinderGeometry args={[0.135, 0.12, 0.15, 20]} />
+    <group position={[CTR_LOCAL_X, potY, potZ]}>
+      <mesh position={[0, 0.085, 0]}>
+        <cylinderGeometry args={[0.155, 0.14, 0.17, 20]} />
         <meshStandardMaterial color="#cbd5e1" metalness={0.65} roughness={0.28} />
       </mesh>
-
-      {/* Side handles */}
-      <mesh position={[0, 0.12, -0.14]}>
-        <boxGeometry args={[0.08, 0.02, 0.03]} />
+      <mesh position={[0, 0.135, -0.16]}>
+        <boxGeometry args={[0.09, 0.022, 0.032]} />
         <meshStandardMaterial color="#334155" roughness={0.6} />
       </mesh>
-      <mesh position={[0, 0.12, 0.14]}>
-        <boxGeometry args={[0.08, 0.02, 0.03]} />
+      <mesh position={[0, 0.135, 0.16]}>
+        <boxGeometry args={[0.09, 0.022, 0.032]} />
         <meshStandardMaterial color="#334155" roughness={0.6} />
       </mesh>
-
-      {/* Golden simmering broth */}
-      <mesh position={[0, 0.138, 0]}>
-        <cylinderGeometry args={[0.122, 0.122, 0.02, 18]} />
+      <mesh position={[0, 0.156, 0]}>
+        <cylinderGeometry args={[0.14, 0.14, 0.022, 18]} />
         <meshStandardMaterial color="#c47a2c" roughness={0.22} metalness={0.05} />
       </mesh>
-
-      {/* Cozy chicken pieces peeking out of the broth */}
-      <mesh position={[-0.035, 0.152, 0.02]} rotation={[0.3, 0.5, 0.2]}>
-        <sphereGeometry args={[0.038, 10, 10]} />
+      <mesh position={[-0.04, 0.172, 0.025]} rotation={[0.3, 0.5, 0.2]}>
+        <sphereGeometry args={[0.044, 10, 10]} />
         <meshStandardMaterial color="#9a4e1c" roughness={0.75} />
       </mesh>
-      <mesh position={[0.04, 0.15, -0.025]} rotation={[-0.2, 1.1, 0.4]}>
-        <sphereGeometry args={[0.032, 10, 10]} />
+      <mesh position={[0.045, 0.17, -0.028]} rotation={[-0.2, 1.1, 0.4]}>
+        <sphereGeometry args={[0.036, 10, 10]} />
         <meshStandardMaterial color="#854216" roughness={0.75} />
       </mesh>
-      <mesh position={[0.01, 0.154, 0.045]} rotation={[0.4, 0.2, -0.3]}>
-        <cylinderGeometry args={[0.01, 0.016, 0.055, 8]} />
+      <mesh position={[0.012, 0.175, 0.05]} rotation={[0.4, 0.2, -0.3]}>
+        <cylinderGeometry args={[0.012, 0.018, 0.062, 8]} />
         <meshStandardMaterial color="#d6b48c" roughness={0.8} />
       </mesh>
 
-      {/* Animated gentle steam when cooking */}
-      {isCooking && <SteamPuffs position={[0, 0.16, 0]} />}
+      {isCooking && <SteamPuffs position={[0, 0.185, 0]} />}
     </group>
   );
 }
@@ -277,13 +279,8 @@ export default function Props() {
 
   return (
     <group>
-      {/* Left side: Cozy bed with red blanket */}
       {bed && <CozyBed />}
-
-      {/* Right side: Wooden cabinet countertop (top at world y = 1.10) */}
       <KitchenCabinet />
-
-      {/* Stove & chicken pot sitting on the countertop */}
       {stove && <ButaneStove isCooking={isCooking} />}
       {chickenPot && <ChickenPot hasStove={stove} isCooking={isCooking} />}
     </group>

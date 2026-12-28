@@ -4,6 +4,7 @@ export type WorldMap = "canyon" | "waterfall" | "night_lake";
 export type TimeOfDay = "day" | "sunset" | "night";
 export type RoofStyle = "flat" | "curved";
 export type WindowStyle = "square" | "round";
+export type PlayerMode = "ROAMING" | "DRIVING";
 
 export interface BoatParts {
   cabin: boolean;
@@ -30,10 +31,16 @@ export interface BoatState {
   parts: BoatParts;
   props: BoatProps;
   isCooking: boolean;
+
+  // Driving / player mode state (slow UI state; 60fps input/physics lives in boatInput.ts)
+  playerMode: PlayerMode;
+  isDriving: boolean;
+  nearHelm: boolean;
 }
 
 export interface BoatActions {
   setField: <K extends keyof BoatState>(key: K, value: BoatState[K]) => void;
+  setPlayerMode: (mode: PlayerMode) => void;
   togglePart: {
     <K extends keyof BoatParts>(partKey: K, value: BoatParts[K]): void;
     (partKey: "cabin" | "solarPanel"): void;
@@ -65,10 +72,15 @@ export const useBoatStore = create<BoatStore>()((set) => ({
     bed: true,
   },
   isCooking: true,
+  playerMode: "ROAMING",
+  isDriving: false,
+  nearHelm: false,
 
   // Actions (Inhi ko baad me Socket.io se emit karenge)
   setField: (key, value) =>
     set({ [key]: value } as Pick<BoatState, typeof key>),
+  setPlayerMode: (mode) =>
+    set({ playerMode: mode, isDriving: mode === "DRIVING" }),
   togglePart: <K extends keyof BoatParts>(partKey: K, value?: BoatParts[K]) =>
     set((state) => {
       if (value !== undefined) {
