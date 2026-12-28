@@ -1,122 +1,89 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { Canvas } from "@react-three/fiber";
+import { OrbitControls, Sky, Float, Stars } from "@react-three/drei";
+import { useControls } from "leva";
 
-function App() {
-  const [count, setCount] = useState(0)
+function TinyBoat() {
+  // Bilkul Unity Inspector jaisa live tweak panel
+  const { woodColor, hasCabin, lightOn } = useControls("Boat Builder", {
+    woodColor: "#b5651d",
+    hasCabin: true,
+    lightOn: true,
+  });
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <Float speed={2} rotationIntensity={0.15} floatIntensity={0.3}>
+      <group>
+        {/* Left & Right Pontoons */}
+        <mesh position={[-1.1, 0, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.3, 0.3, 4.5, 16]} />
+          <meshStandardMaterial color="#222222" />
+        </mesh>
+        <mesh position={[1.1, 0, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.3, 0.3, 4.5, 16]} />
+          <meshStandardMaterial color="#222222" />
+        </mesh>
 
-      <div className="ticks"></div>
+        {/* Wooden Deck */}
+        <mesh position={[0, 0.35, 0]}>
+          <boxGeometry args={[2.6, 0.2, 4.4]} />
+          <meshStandardMaterial color={woodColor} />
+        </mesh>
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+        {/* Cabin Box */}
+        {hasCabin && (
+          <group position={[0, 1.35, -0.4]}>
+            <mesh>
+              <boxGeometry args={[2.2, 1.8, 2.8]} />
+              <meshStandardMaterial color={woodColor} />
+            </mesh>
+            {lightOn && (
+              <pointLight
+                position={[0, 0.2, 0.5]}
+                intensity={8}
+                color="#ffb347"
+                distance={6}
+              />
+            )}
+          </group>
+        )}
+      </group>
+    </Float>
+  );
 }
 
-export default App
+export default function App() {
+  const { isNight } = useControls("World", { isNight: false });
+
+  return (
+    <div style={{ width: "100vw", height: "100vh" }}>
+      <Canvas camera={{ position: [5, 4, 6], fov: 50 }}>
+        <color attach="background" args={[isNight ? "#070b14" : "#87ceeb"]} />
+        <ambientLight intensity={isNight ? 0.2 : 0.7} />
+        <directionalLight
+          position={[10, 10, 5]}
+          intensity={isNight ? 0.3 : 1.5}
+        />
+
+        {isNight ? (
+          <Stars radius={80} count={3000} factor={4} />
+        ) : (
+          <Sky sunPosition={[10, 5, 10]} />
+        )}
+
+        <TinyBoat />
+
+        {/* Simple Water Plane */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.1, 0]}>
+          <planeGeometry args={[100, 100]} />
+          <meshStandardMaterial
+            color={isNight ? "#0a192f" : "#1e6091"}
+            roughness={0.2}
+            metalness={0.5}
+          />
+        </mesh>
+
+        <OrbitControls maxPolarAngle={Math.PI / 2 - 0.05} />
+      </Canvas>
+    </div>
+  );
+}
