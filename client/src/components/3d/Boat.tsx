@@ -3,8 +3,10 @@ import { useBoatStore } from "../../store/useBoatStore";
 import Cabin from "./parts/Cabin";
 import Deck from "./parts/Deck";
 import Pontoon from "./parts/Pontoon";
+import TrollingMotor from "./parts/TrollingMotor";
 
 export default function Boat() {
+  const boatName = useBoatStore((state) => state.boatName);
   const woodColor = useBoatStore((state) => state.woodColor);
   const parts = useBoatStore((state) => state.parts);
   const lanternOn = useBoatStore((state) => state.props.lantern);
@@ -24,9 +26,13 @@ export default function Boat() {
         {/* Wooden Deck (top surface strictly at y=0.45) */}
         <Deck woodColor={woodColor} />
 
-        {/* Cabin with Roof & Interior Light */}
+        {/* Electric Trolling Motor mounted on rear open deck edge [0, 0.45, 2.2] */}
+        <TrollingMotor />
+
+        {/* Cabin with Roof, Interior Light & Side Nameplates */}
         {parts.cabin && (
           <Cabin
+            boatName={boatName}
             woodColor={woodColor}
             roofStyle={parts.roofStyle}
             windowStyle={parts.windowStyle}

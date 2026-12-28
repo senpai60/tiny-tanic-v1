@@ -60,11 +60,11 @@ export const useBoatStore = create<BoatStore>()((set) => ({
   },
   props: {
     stove: true,
-    chickenPot: false,
+    chickenPot: true,
     lantern: true,
     bed: true,
   },
-  isCooking: false,
+  isCooking: true,
 
   // Actions (Inhi ko baad me Socket.io se emit karenge)
   setField: (key, value) =>
