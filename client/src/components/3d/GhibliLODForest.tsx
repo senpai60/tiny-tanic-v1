@@ -100,8 +100,8 @@ function buildGouacheHeroMaterial(
   std.envMapIntensity = 0.0;
 
   if (isFoliage) {
-    // Slightly raised alphaTest + subtle high-frequency brush-dab breakup for feathery sky-peeking silhouettes
-    std.alphaTest = 0.52;
+    // Crisp feathery gouache brushstroke cutout (alphaTest 0.56 + sky-peeking edge dabs)
+    std.alphaTest = 0.56;
     std.transparent = false;
     std.depthWrite = true;
     std.side = THREE.DoubleSide;
@@ -151,21 +151,24 @@ function buildGouacheHeroMaterial(
         shader.fragmentShader
           .replace(
             "#include <alphatest_fragment>",
-            `// Feathery gouache brush-dab edge breakup so tiny blue sky gaps peek through close canopies
-            float dab = dabHash(floor(vGouacheLocalPos.xy * 11.0 + vGouacheLocalPos.z * 7.0));
-            diffuseColor.a -= (1.0 - smoothstep(0.50, 0.88, diffuseColor.a)) * dab * 0.24;
+            `// Crisp feathery gouache brush-dab edge breakup so tiny blue sky gaps peek through close canopies
+            float dab = dabHash(floor(vGouacheLocalPos.xy * 14.5 + vGouacheLocalPos.z * 9.0));
+            diffuseColor.a -= (1.0 - smoothstep(0.52, 0.90, diffuseColor.a)) * dab * 0.30;
             #include <alphatest_fragment>`
           )
           .replace(
             "#include <lights_fragment_end>",
             `#include <lights_fragment_end>
             // Smooth spherical dome 3-band gouache cel shading matching Kazuo Oga reference!
+            // Add subtle upward crown lift so back-lit meadow trees stay vibrant green/sage
+            // instead of falling into 85% dull slate-grey shadow (#183e4f).
             float ndl = dot(normalize(vGouacheWorldN), normalize(uSunDir)) * 0.5 + 0.5;
-            float texVal = clamp(dot(diffuseColor.rgb, vec3(0.333)) * 0.35 - 0.15, -0.14, 0.14);
-            float bandVal = clamp(ndl + texVal, 0.0, 1.0);
+            float crownLift = clamp((vGouacheLocalPos.y - 2.2) * 0.055, 0.0, 0.30);
+            float texVal = clamp(dot(diffuseColor.rgb, vec3(0.333)) * 0.30 - 0.12, -0.10, 0.12);
+            float bandVal = clamp(ndl * 0.85 + crownLift + texVal, 0.0, 1.0);
 
-            float sMid = smoothstep(0.34, 0.44, bandVal);
-            float sLit = smoothstep(0.64, 0.74, bandVal);
+            float sMid = smoothstep(0.24, 0.34, bandVal);
+            float sLit = smoothstep(0.54, 0.64, bandVal);
             vec3 celCol = mix(uColShadow, uColMid, sMid);
             celCol = mix(celCol, uColLit, sLit);
 
@@ -175,7 +178,7 @@ function buildGouacheHeroMaterial(
             reflectedLight.directSpecular *= (1.0 - dayWeight);`
           );
     };
-    std.customProgramCacheKey = () => `${cacheKey}-dab-v2`;
+    std.customProgramCacheKey = () => `${cacheKey}-dab-v3`;
   } else {
     std.color.set(palette.bark);
   }
@@ -258,18 +261,25 @@ function useExtractedHeroParts(
 }
 
 /**
- * Cylindrical Y-axis camera-facing InstancedMesh billboard shader for 1,500–2,200 far painted trees
- * blended smoothly into soft atmospheric periwinkle-blue haze (#6498d4).
+ * Cylindrical Y-axis camera-facing InstancedMesh billboard shader for 1,500–2,200 far painted trees.
+ * Directly re-grades canopy luma onto the exact close-tree 3-tone gouache palette so mid-distance
+ * billboards never look greyish or washed out compared to hero 3D trees!
  */
-function buildBillboardMaterial(tex: THREE.Texture): THREE.ShaderMaterial {
+function buildBillboardMaterial(
+  tex: THREE.Texture,
+  palette: GouachePalette
+): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     uniforms: {
       uMap: { value: tex },
+      uColLit: { value: new THREE.Color(palette.lit) },
+      uColMid: { value: new THREE.Color(palette.mid) },
+      uColShadow: { value: new THREE.Color(palette.shadow) },
       uHazeColor: { value: new THREE.Color("#6498d4") },
       uIsNight: { value: 0 },
       uFarDist: { value: FAR_LOD_DIST },
-      uHazeStart: { value: 120.0 },
+      uHazeStart: { value: 195.0 },
       uTime: { value: 0 },
     },
     vertexShader: `
@@ -300,6 +310,9 @@ function buildBillboardMaterial(tex: THREE.Texture): THREE.ShaderMaterial {
     `,
     fragmentShader: `
       uniform sampler2D uMap;
+      uniform vec3 uColLit;
+      uniform vec3 uColMid;
+      uniform vec3 uColShadow;
       uniform vec3 uHazeColor;
       uniform float uIsNight;
       uniform float uFarDist;
@@ -311,10 +324,17 @@ function buildBillboardMaterial(tex: THREE.Texture): THREE.ShaderMaterial {
         vec4 col = texture2D(uMap, vUv);
         if (col.a < 0.48) discard;
 
-        // Smooth atmospheric periwinkle-blue aerial perspective haze (exact reference depth!)
-        float haze = smoothstep(uHazeStart, uFarDist * 0.96, vCamDist) * 0.68;
+        // Re-map baked sprite colors directly onto the exact vibrant 3-tone gouache palette!
+        float lum = dot(col.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 canopyCol = mix(uColShadow, uColMid, smoothstep(0.06, 0.14, lum));
+        canopyCol = mix(canopyCol, uColLit, smoothstep(0.26, 0.42, lum));
+        // Preserve dark trunk tone cleanly below canopy (vUv.y < 0.26)
+        vec3 matched = mix(col.rgb, canopyCol, smoothstep(0.18, 0.28, vUv.y));
+
+        // Subtle atmospheric haze ONLY at far distance (mid-range stays vibrant & matched!)
+        float haze = smoothstep(uHazeStart, uFarDist * 0.98, vCamDist) * 0.36;
         vec3 hazeCol = mix(uHazeColor, vec3(0.09, 0.18, 0.34), uIsNight);
-        vec3 tint = mix(col.rgb, col.rgb * vec3(0.32, 0.42, 0.58), uIsNight);
+        vec3 tint = mix(matched, matched * vec3(0.32, 0.42, 0.58), uIsNight);
         vec3 finalCol = mix(tint, hazeCol, haze);
 
         gl_FragColor = vec4(finalCol, 1.0);
@@ -356,8 +376,14 @@ function GhibliLODForestInner({
     return { greenLodTex: gt, sakuraLodTex: st };
   }, [rawGreenTex, rawSakuraTex]);
 
-  const greenBillboardMat = useMemo(() => buildBillboardMaterial(greenLodTex), [greenLodTex]);
-  const sakuraBillboardMat = useMemo(() => buildBillboardMaterial(sakuraLodTex), [sakuraLodTex]);
+  const greenBillboardMat = useMemo(
+    () => buildBillboardMaterial(greenLodTex, GREEN_PALETTE),
+    [greenLodTex]
+  );
+  const sakuraBillboardMat = useMemo(
+    () => buildBillboardMaterial(sakuraLodTex, SAKURA_PALETTE),
+    [sakuraLodTex]
+  );
   const greenBillboardGeo = useMemo(() => createBillboardQuadGeometry(16.0, 16.0), []);
   const sakuraBillboardGeo = useMemo(() => createBillboardQuadGeometry(14.0, 14.0), []);
 

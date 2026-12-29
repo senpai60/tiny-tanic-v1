@@ -339,7 +339,7 @@ export default function Scene() {
       </Suspense>
       <CameraRig />
       <EffectComposer multisampling={0}>
-        <Bloom mipmapBlur luminanceThreshold={0.98} intensity={0.28} />
+        <Bloom mipmapBlur luminanceThreshold={0.96} intensity={0.22} />
         <HueSaturation saturation={0.12} />
         <BrightnessContrast contrast={0.05} />
       </EffectComposer>

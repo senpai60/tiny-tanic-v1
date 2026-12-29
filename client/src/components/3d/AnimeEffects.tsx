@@ -20,14 +20,14 @@ const SKY_PALETTES: Record<
   }
 > = {
   day: {
-    zenith: "#146ee0",      // Exact reference cobalt-cerulean zenith
-    mid: "#3b97f5",         // Bright azure mid-sky
-    horizon: "#b5e3ff",     // Misty bright sky horizon
-    horizonGlow: "#e6f6ff", // Luminous horizon haze behind clouds
-    cloudTop: "#fffdf7",    // Warm white sunlit cumulus puffs
-    cloudMid: "#9eb0dc",    // Soft lavender-periwinkle shadow transition
-    cloudShade: "#7c96cc",  // Cool periwinkle cloud bellies
-    glow: "#fff1c2",
+    zenith: "#146ee0",      // Vibrant cobalt-cerulean zenith
+    mid: "#2280e6",         // Rich azure mid-sky visible behind & between clouds
+    horizon: "#68b8fa",     // Crisp azure horizon (never clips to pure white!)
+    horizonGlow: "#a2d4fc", // Gentle horizon mist keeping blue sky saturated
+    cloudTop: "#ffffff",    // Crisp warm-white sunlit cumulus tops
+    cloudMid: "#c2d2ef",    // Clean transition band
+    cloudShade: "#8fa6d9",  // Soft lavender-periwinkle undersides
+    glow: "#fff0bf",
   },
   sunset: {
     zenith: "#253e70",      // Natural twilight steel-blue zenith
@@ -144,20 +144,20 @@ export function AnimeSkyDome({
             col = mix(col, uMid, smoothstep(0.06, 0.34, h));
             col = mix(col, uZenith, smoothstep(0.28, 0.88, h));
 
-            // Radiant warm sun disc + soft golden atmospheric bloom halo
+            // Subtle warm sun disc + controlled halo (prevents horizon whiteout!)
             float sunAmt = max(dot(dir, sDir), 0.0);
-            float haloWide = pow(sunAmt, 7.0) * (uIsNight > 0.5 ? 0.14 : 0.24);
-            float haloMid = pow(sunAmt, 36.0) * (uIsNight > 0.5 ? 0.22 : 0.42);
-            float sunDisc = smoothstep(0.9968, 0.9982, sunAmt) * (uIsNight > 0.5 ? 0.55 : 1.0);
+            float haloWide = pow(sunAmt, 9.0) * (uIsNight > 0.5 ? 0.12 : 0.14);
+            float haloMid = pow(sunAmt, 42.0) * (uIsNight > 0.5 ? 0.20 : 0.28);
+            float sunDisc = smoothstep(0.9968, 0.9982, sunAmt) * (uIsNight > 0.5 ? 0.55 : 0.96);
             col += uGlow * (haloWide + haloMid);
-            col = mix(col, vec3(1.0, 0.99, 0.93), sunDisc);
+            col = mix(col, vec3(1.0, 0.985, 0.92), sunDisc);
 
-            // Towering painterly Ghibli cumulus clouds rising dramatically behind the hills (3°–42°)
-            if (dir.y > 0.025) {
+            // Towering painterly Ghibli cumulus clouds with rich azure blue sky between them!
+            if (dir.y > 0.03) {
               vec2 drift = vec2(uTime * 0.0045, uTime * 0.0018);
               float az = atan(dir.x, dir.z);
               float el = dir.y;
-              vec2 towerUv = vec2(az * 2.15, el * 2.85) + drift * 2.2;
+              vec2 towerUv = vec2(az * 2.35, el * 2.85) + drift * 2.2;
               vec2 warp = vec2(
                 fbm(towerUv * 1.15),
                 fbm(towerUv * 1.15 + vec2(4.8, 1.7))
@@ -167,10 +167,10 @@ export function AnimeSkyDome({
               float t3 = fbm(towerUv * 4.4 + vec2(1.4, -2.7));
               float towerDensity = t1 * 0.62 + t2 * 0.26 + t3 * 0.12;
 
-              // Generous billowing cumulus banks (elevation 3° = 0.052 -> 42° = 0.67)
-              float lowBankBoost = smoothstep(0.62, 0.05, el) * 0.28;
-              float maskTower = smoothstep(0.45 - lowBankBoost, 0.51 - lowBankBoost, towerDensity);
-              float horizonIn = smoothstep(0.025, 0.065, el);
+              // Balanced threshold so blue sky (#2280e6 -> #68b8fa) shines clearly between billowing banks
+              float lowBankBoost = smoothstep(0.56, 0.05, el) * 0.16;
+              float maskTower = smoothstep(0.50 - lowBankBoost, 0.55 - lowBankBoost, towerDensity);
+              float horizonIn = smoothstep(0.03, 0.07, el);
               float topOut = 1.0 - smoothstep(0.46, 0.70, el);
               maskTower *= horizonIn * topOut;
 
@@ -178,28 +178,28 @@ export function AnimeSkyDome({
               vec2 wispUv = dir.xz / (el + 0.15) * 2.0 + drift * 1.6;
               float w1 = fbm(wispUv * vec2(1.3, 2.1) + vec2(7.1, -3.2));
               float w2 = fbm(wispUv * 3.5 - drift);
-              float maskWisp = smoothstep(0.58, 0.67, w1 * 0.68 + w2 * 0.32)
-                * smoothstep(0.28, 0.48, el)
+              float maskWisp = smoothstep(0.60, 0.69, w1 * 0.68 + w2 * 0.32)
+                * smoothstep(0.30, 0.50, el)
                 * (1.0 - smoothstep(0.84, 0.98, el));
 
-              float mask = clamp(max(maskTower, maskWisp * 0.95), 0.0, 1.0);
+              float mask = clamp(max(maskTower, maskWisp * 0.92), 0.0, 1.0);
 
-              // Crisp cel-stepped warm-white (#ffffff) sunlit puffs & lavender-periwinkle (#9eb0dc) bellies
-              vec2 sunSampleOff = normalize(vec2(sDir.x, sDir.y) + vec2(0.0001)) * 0.15;
+              // Crisp cel-stepped warm-white (#ffffff) tops & lavender-periwinkle (#8fa6d9) undersides
+              vec2 sunSampleOff = normalize(vec2(sDir.x, sDir.y) + vec2(0.0001)) * 0.16;
               float sunSample = fbm(towerUv + sunSampleOff + (warp - 0.5) * 0.48);
-              float litRim = clamp((towerDensity - sunSample) * 4.2 + 0.56, 0.0, 1.0);
-              float heightLit = smoothstep(0.06, 0.34, el) * 0.36 + sunAmt * 0.26;
-              float shadeVal = clamp(litRim * 0.64 + heightLit, 0.0, 1.0);
+              float litRim = clamp((towerDensity - sunSample) * 4.4 + 0.50, 0.0, 1.0);
+              float heightLit = smoothstep(0.08, 0.38, el) * 0.30 + sunAmt * 0.20;
+              float shadeVal = clamp(litRim * 0.68 + heightLit, 0.0, 1.0);
 
-              float bandMid = smoothstep(0.26, 0.34, shadeVal);
-              float bandTop = smoothstep(0.50, 0.58, shadeVal);
+              float bandMid = smoothstep(0.32, 0.38, shadeVal);
+              float bandTop = smoothstep(0.56, 0.62, shadeVal);
               vec3 cloudCol = mix(uCloudShade, uCloudMid, bandMid);
-              cloudCol = mix(cloudCol, vec3(1.0, 0.996, 0.985), bandTop);
+              cloudCol = mix(cloudCol, uCloudTop, bandTop);
 
-              cloudCol = mix(cloudCol, vec3(1.0, 0.996, 0.985), maskWisp * (1.0 - maskTower) * 0.92);
-              cloudCol += uGlow * pow(sunAmt, 12.0) * 0.14 * (1.0 - bandTop * 0.5);
+              cloudCol = mix(cloudCol, uCloudTop, maskWisp * (1.0 - maskTower) * 0.9);
+              cloudCol += uGlow * pow(sunAmt, 14.0) * 0.08 * (1.0 - bandTop * 0.5);
 
-              col = mix(col, cloudCol, mask * (uIsNight > 0.5 ? 0.36 : 1.0));
+              col = mix(col, cloudCol, mask * (uIsNight > 0.5 ? 0.36 : 0.98));
             }
 
             // Soft Milky Way shimmer at night

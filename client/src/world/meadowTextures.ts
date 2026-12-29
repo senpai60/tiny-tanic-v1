@@ -62,8 +62,9 @@ function buildHeightTexture(mapData: ForestMapData): THREE.DataTexture {
  */
 function buildMaskTexture(mapData: ForestMapData): THREE.CanvasTexture {
   const { sizeX, sizeZ, halfX, halfZ } = getTerrainDims(mapData);
-  const mw = 512;
-  const mh = 320;
+  // High-res 1024x640 mask (~1.56m/px) so road edges & tight curves carve cleanly without grass bleed!
+  const mw = 1024;
+  const mh = 640;
   const canvas = document.createElement("canvas");
   canvas.width = mw;
   canvas.height = mh;
@@ -155,14 +156,31 @@ function buildMaskTexture(mapData: ForestMapData): THREE.CanvasTexture {
         ctx.stroke();
       };
 
-      // Erase roads (preserve B channel visually irrelevant since R=0 kills blade scale)
+      // Erase roads with +1.2m exclusion margin past BOTH asphalt edges (zero grass poking onto road!)
       for (const road of mapData.roads) {
-        const pts = sampleRoadSpline(road, 3.5);
+        const pts = sampleRoadSpline(road, 2.5);
         eraseStroke(
           pts.map((p) => [p.x, p.z]),
-          road.width - 0.15 // Slightly narrower than asphalt so lush ragged tufts kiss the road shoulder!
+          road.width + 2.4
         );
       }
+
+      // Erase all 3 bridge approaches cleanly so zero grass pokes through bridge decks or asphalt
+      ctx.save();
+      ctx.translate(toPxX(-159.1), toPxY(168.8));
+      ctx.rotate(-2.5345);
+      ctx.fillRect(-9.2 * scaleX, -15.5 * scaleY, 18.4 * scaleX, 31 * scaleY);
+      ctx.restore();
+      ctx.save();
+      ctx.translate(toPxX(-455.0), toPxY(45.0));
+      ctx.rotate(2.5473);
+      ctx.fillRect(-6.8 * scaleX, -12.5 * scaleY, 13.6 * scaleX, 25 * scaleY);
+      ctx.restore();
+      ctx.save();
+      ctx.translate(toPxX(465.2), toPxY(-97.2));
+      ctx.rotate(0.088);
+      ctx.fillRect(-9.5 * scaleX, -22.5 * scaleY, 19 * scaleX, 45 * scaleY);
+      ctx.restore();
 
       // Erase Wisteria River, Town Stream & Hidden Waterfall Pool
       const riverCurve = new THREE.CatmullRomCurve3(
@@ -337,25 +355,25 @@ export function createWildflowerSpriteTexture(): THREE.CanvasTexture {
       ctx.fill();
     };
 
-    // Tiny white daisies (#ffffff / #eef7ff) positioned high so they peek right through grass tips!
-    drawDaisy(68, 66, 17, "#ffffff", "#f7c959");
-    drawDaisy(166, 52, 16, "#eef7ff", "#f7c959");
-    drawDaisy(124, 102, 14, "#ffffff", "#f7c959");
-    drawDaisy(210, 96, 14, "#eef7ff", "#f7c959");
-    drawDaisy(42, 118, 12, "#ffffff", "#f7c959");
+    // Tiny pure white daisies (#ffffff) packed high in the top half so they peek ABOVE knee-high grass!
+    drawDaisy(68, 46, 18, "#ffffff", "#ffd25a");
+    drawDaisy(166, 36, 17, "#ffffff", "#ffd25a");
+    drawDaisy(124, 76, 16, "#ffffff", "#ffd25a");
+    drawDaisy(210, 70, 15, "#ffffff", "#ffd25a");
+    drawDaisy(42, 92, 14, "#ffffff", "#ffd25a");
 
     // Soft sky-blue petals (#a8dcff)
-    drawDaisy(114, 48, 15, "#a8dcff", "#eef7ff");
-    drawDaisy(64, 136, 13, "#a8dcff", "#ffffff");
-    drawDaisy(188, 92, 13, "#a8dcff", "#eef7ff");
-    drawDaisy(148, 148, 12, "#a8dcff", "#ffffff");
+    drawDaisy(114, 34, 16, "#a8dcff", "#ffffff");
+    drawDaisy(64, 108, 15, "#a8dcff", "#ffffff");
+    drawDaisy(188, 72, 15, "#a8dcff", "#ffffff");
+    drawDaisy(148, 114, 14, "#a8dcff", "#ffffff");
 
-    // Sparse tiny warm-gold wildflower dots (#f7c959)
+    // Sparse tiny warm-gold dots (#ffd25a)
     const buds: Array<[number, number, number, string]> = [
-      [146, 36, 9, "#f7c959"],
-      [96, 96, 8, "#f7c959"],
-      [178, 132, 8, "#f7c959"],
-      [126, 26, 7.5, "#f7c959"],
+      [146, 26, 10, "#ffd25a"],
+      [96, 72, 9, "#ffd25a"],
+      [178, 102, 9, "#ffd25a"],
+      [126, 18, 8.5, "#ffd25a"],
     ];
     for (const [bx, by, br, col] of buds) {
       ctx.fillStyle = col;

@@ -37,9 +37,10 @@ function createThreeBladeTuftGeometry(): THREE.InstancedBufferGeometry {
     heightMul: number;
     halfW: number;
   }> = [
-    { ox: -0.09, oz: 0.02, yaw: -0.45, tilt: 0.24, heightMul: 0.94, halfW: IS_MOBILE_GPU ? 0.095 : 0.072 },
-    { ox: 0.0, oz: -0.04, yaw: 0.08, tilt: 0.16, heightMul: 1.0, halfW: IS_MOBILE_GPU ? 0.10 : 0.078 },
-    { ox: 0.09, oz: 0.03, yaw: 0.52, tilt: 0.26, heightMul: 0.88, halfW: IS_MOBILE_GPU ? 0.092 : 0.070 },
+    // Slimmer, gracefully tapered blades so close grass next to the SUV never looks chunky!
+    { ox: -0.075, oz: 0.02, yaw: -0.45, tilt: 0.24, heightMul: 0.94, halfW: IS_MOBILE_GPU ? 0.068 : 0.046 },
+    { ox: 0.0, oz: -0.035, yaw: 0.08, tilt: 0.16, heightMul: 1.0, halfW: IS_MOBILE_GPU ? 0.072 : 0.050 },
+    { ox: 0.075, oz: 0.025, yaw: 0.52, tilt: 0.26, heightMul: 0.88, halfW: IS_MOBILE_GPU ? 0.065 : 0.044 },
   ];
 
   const vertsPerBlade = 7;
@@ -56,14 +57,14 @@ function createThreeBladeTuftGeometry(): THREE.InstancedBufferGeometry {
     const vBase = b * vertsPerBlade;
 
     const ringData: Array<[number, number, number, number, number]> = [
-      // lx, ly, lz, u, v
+      // lx, ly, lz, u, v — graceful slim taper eliminating chunky triangle silhouettes
       [-sp.halfW, 0.0, 0.0, 0.0, 0.0],
       [sp.halfW, 0.0, 0.0, 1.0, 0.0],
-      [-sp.halfW * 0.8, 0.34, 0.05 * sp.tilt * 4.0, 0.1, 0.34],
-      [sp.halfW * 0.8, 0.34, 0.05 * sp.tilt * 4.0, 0.9, 0.34],
-      [-sp.halfW * 0.45, 0.69, 0.14 * sp.tilt * 4.0, 0.22, 0.69],
-      [sp.halfW * 0.45, 0.69, 0.14 * sp.tilt * 4.0, 0.78, 0.69],
-      [0.0, 1.0, 0.26 * sp.tilt * 4.0, 0.5, 1.0],
+      [-sp.halfW * 0.70, 0.36, 0.05 * sp.tilt * 4.0, 0.15, 0.36],
+      [sp.halfW * 0.70, 0.36, 0.05 * sp.tilt * 4.0, 0.85, 0.36],
+      [-sp.halfW * 0.36, 0.72, 0.15 * sp.tilt * 4.0, 0.30, 0.72],
+      [sp.halfW * 0.36, 0.72, 0.15 * sp.tilt * 4.0, 0.70, 0.72],
+      [0.0, 1.0, 0.28 * sp.tilt * 4.0, 0.5, 1.0],
     ];
 
     for (let k = 0; k < vertsPerBlade; k++) {
@@ -108,8 +109,8 @@ function createThreeBladeTuftGeometry(): THREE.InstancedBufferGeometry {
  * Crossed-card (X shape) geometry for crisp 2D painted Ghibli wildflower sprites.
  */
 function createCrossedCardGeometry(): THREE.InstancedBufferGeometry {
-  const w = 0.44;
-  const h = 0.78;
+  const w = 0.50;
+  const h = 1.05;
   const positions = new Float32Array([
     -w, 0, 0,  w, 0, 0,  w, h, 0, -w, h, 0,
     0, 0, -w,  0, 0, w,  0, h, w,  0, h, -w,
@@ -340,7 +341,8 @@ export default function DynamicGhibliGrass() {
             float bladeHeight = mix(0.55, 0.85, clamp(meadowNoise * 0.65 + aRand.y * 0.45, 0.0, 1.0));
             bladeHeight *= mix(0.86, 1.12, maskData.b);
 
-            float scaleMask = smoothstep(0.16, 0.68, maskData.r) * distFade;
+            // Strict road exclusion threshold (ZERO grass tufts bleeding onto grey asphalt!)
+            float scaleMask = smoothstep(0.55, 0.90, maskData.r) * distFade;
             float groundY = sampleTerrainHeight(worldXZ) - 0.04;
 
             vec3 local = position;
@@ -401,46 +403,58 @@ export default function DynamicGhibliGrass() {
             u.y
           );
         }\n` +
-        shader.fragmentShader.replace(
-          "#include <lights_fragment_end>",
-          `#include <lights_fragment_end>
-          // Slow-drifting cloud shadows matching ForestTerrain 1:1
-          vec2 cPos = vGrassWorldXZ * 0.011 + vec2(uTime * 0.018, uTime * 0.008);
-          float cn = gmNoise(cPos) * 0.65 + gmNoise(cPos * 2.1 + vec2(3.4, -1.9)) * 0.35;
-          float cloudLit = smoothstep(0.36, 0.60, cn);
+        shader.fragmentShader
+          .replace(
+            "#include <normal_fragment_begin>",
+            `#include <normal_fragment_begin>
+            // CRITICAL: DoubleSide flips normal downward on back-facing blades!
+            // Override AFTER faceDirection flip to 90% world-up + 10% blade normal
+            // so sunlit blades stay soft & velvety instead of striping dark green!
+            vec3 gUpView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+            normal = normalize(mix(normal, gUpView, 0.90));`
+          )
+          .replace(
+            "#include <lights_fragment_end>",
+            `#include <lights_fragment_end>
+            // Slow-drifting cloud shadows matching ForestTerrain 1:1
+            vec2 cPos = vGrassWorldXZ * 0.011 + vec2(uTime * 0.018, uTime * 0.008);
+            float cn = gmNoise(cPos) * 0.65 + gmNoise(cPos * 2.1 + vec2(3.4, -1.9)) * 0.35;
+            float cloudLit = smoothstep(0.36, 0.60, cn);
 
-          // Real native Three.js PCFSoft tree & car shadow detection
-          float sunLum = dot(reflectedLight.directDiffuse, vec3(0.333));
-          float realLit = smoothstep(0.05, 0.22, sunLum);
-          float combinedLit = realLit * mix(0.32, 1.0, cloudLit);
+            // Real native Three.js PCFSoft tree & SUV shadow detection
+            float sunLum = dot(reflectedLight.directDiffuse, vec3(0.333));
+            float realLit = smoothstep(0.05, 0.22, sunLum);
+            float combinedLit = realLit * mix(0.32, 1.0, cloudLit);
 
-          // Exact reference palette (linear approximations matching ForestTerrain 1:1):
-          //   #1c5d46 deep cool emerald-teal ONLY inside tree shadows / cloud bands
-          //   #2b784e mid cool teal shadow
-          //   #9cd645 sunlit base & mid (matches green hills behind seamlessly like velvet!)
-          //   #c4eb62 sunlit bright tips & wind crests
-          vec3 colShadowDeep = vec3(0.011, 0.112, 0.062);
-          vec3 colShadowMid  = vec3(0.024, 0.186, 0.076);
-          vec3 colSunBase    = vec3(0.332, 0.672, 0.060);
-          vec3 colSunTip     = vec3(0.552, 0.828, 0.122);
+            // Velvet Ghibli meadow palette (linear equivalents):
+            //   #1d5d46 -> #29734d deep emerald-teal ONLY inside real cast shadows / cloud bands
+            //   #8bc742 very gentle per-tuft variation
+            //   #9fd648 sunlit base (strict match to terrain sunlit lime!)
+            //   #c6eb68 luminous pastel chartreuse tips
+            vec3 colShadowDeep = vec3(0.012, 0.112, 0.062);
+            vec3 colShadowMid  = vec3(0.022, 0.172, 0.074);
+            vec3 colSunAlt     = vec3(0.258, 0.571, 0.054);
+            vec3 colSunBase    = vec3(0.347, 0.672, 0.064);
+            vec3 colSunTip     = vec3(0.562, 0.828, 0.138);
 
-          // ZERO dark roots on sunlit blades! Base matches terrain #9cd645 strictly.
-          float tipFactor = smoothstep(0.32, 0.96, vBladeH);
-          vec3 shadowCol = mix(colShadowDeep, colShadowMid, tipFactor * 0.72 + vWave * 0.18);
-          vec3 sunCol = mix(colSunBase, colSunTip, clamp(tipFactor * (0.58 + vWave * 0.42) + (vJitter - 0.5) * 0.10, 0.0, 1.0));
+            // Soft sunlit blend: NO dark green root gradient on sunlit blades!
+            float tipFactor = smoothstep(0.18, 0.96, vBladeH);
+            vec3 baseTone = mix(colSunBase, colSunAlt, (vJitter - 0.5) * 0.28 + 0.14);
+            vec3 sunCol = mix(baseTone, colSunTip, clamp(tipFactor * (0.56 + vWave * 0.38), 0.0, 1.0));
+            vec3 shadowCol = mix(colShadowDeep, colShadowMid, tipFactor * 0.68 + vWave * 0.20);
 
-          // Crisp sunlit blade-tip catch right along jagged shadow edges
-          float edgeCatch = smoothstep(0.02, 0.20, sunLum) * (1.0 - smoothstep(0.20, 0.44, sunLum)) * smoothstep(0.56, 0.98, vBladeH);
-          vec3 dayGrass = mix(shadowCol, sunCol, combinedLit);
-          dayGrass = mix(dayGrass, colSunTip, edgeCatch * 0.78 * cloudLit);
+            // Crisp sunlit blade-tip catch right along tree/SUV shadow edges
+            float edgeCatch = smoothstep(0.02, 0.18, sunLum) * (1.0 - smoothstep(0.18, 0.42, sunLum)) * smoothstep(0.58, 0.98, vBladeH);
+            vec3 dayGrass = mix(shadowCol, sunCol, combinedLit);
+            dayGrass = mix(dayGrass, colSunTip, edgeCatch * 0.72 * cloudLit);
 
-          float dayWeight = 1.0 - uIsNight;
-          reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, dayGrass, dayWeight);
-          reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, vec3(0.0), dayWeight * 0.94);
-          reflectedLight.directSpecular *= (1.0 - dayWeight);`
-        );
+            float dayWeight = 1.0 - uIsNight;
+            reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, dayGrass, dayWeight);
+            reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, vec3(0.0), dayWeight * 0.94);
+            reflectedLight.directSpecular *= (1.0 - dayWeight);`
+          );
     };
-    mat.customProgramCacheKey = () => "ghibli-velvet-grass-v2";
+    mat.customProgramCacheKey = () => "ghibli-velvet-grass-v3";
 
     return { grassMaterial: mat, grassUniforms: uniforms };
   }, [textures]);
@@ -485,17 +499,17 @@ export default function DynamicGhibliGrass() {
             vec2 maskUv = clamp((worldXZ + uWorldHalf) / uWorldSize, 0.0, 1.0);
             vec4 maskData = texture2D(uMaskTex, maskUv);
 
-            // Densest along roadsides (G channel) and clearly visible across foreground meadows
+            // Denser along roadsides & visible across open meadow / shadow borders
             float nearRoad = maskData.g;
-            float keepProb = mix(0.46, 0.98, nearRoad);
-            float show = step(aRand.z, keepProb) * smoothstep(0.22, 0.68, maskData.r);
+            float keepProb = mix(0.68, 1.0, nearRoad);
+            float show = step(aRand.z, keepProb) * smoothstep(0.58, 0.90, maskData.r);
 
             float distFromCenter = length(worldXZ - uCenter.xz);
             float distFade = 1.0 - smoothstep(32.0, 47.0, distFromCenter);
 
-            // Height sits cleanly 0.45m -> 0.75m peeking right through the upper grass tips!
-            float s = mix(0.62, 1.02, aRand.y) * show * distFade;
-            float groundY = sampleTerrainHeight(worldXZ) + 0.02;
+            // Flower-head quads sit clearly at 0.55m -> 0.90m peeking above knee-high grass!
+            float s = mix(0.76, 1.02, aRand.y) * show * distFade;
+            float groundY = sampleTerrainHeight(worldXZ) + 0.04;
 
             float cy = cos(aRand.x);
             float sy = sin(aRand.x);
@@ -532,7 +546,7 @@ export default function DynamicGhibliGrass() {
 
           void main() {
             vec4 texCol = texture2D(uSpriteTex, vUv);
-            if (texCol.a < 0.45) discard;
+            if (texCol.a < 0.35) discard;
             gl_FragColor = vec4(texCol.rgb * uTint, 1.0);
             #include <fog_fragment>
           }

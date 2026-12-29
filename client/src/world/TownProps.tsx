@@ -356,6 +356,23 @@ export default function TownProps() {
   const overlookY = overlookPOI ? getTerrainHeight(overlookPOI.x, overlookPOI.z, mapData) : 116;
   const plazaY = getTerrainHeight(-300, 265, mapData);
 
+  // Slope-aligned bridge helper: matches road ribbon elevation (terrainY + 0.16) cleanly
+  // so bridge deck top sits flush just beneath asphalt (ZERO flat plank clipping across road!).
+  const getBridgePose = (bx: number, bz: number, rotY: number, length: number, thickness: number) => {
+    const half = length * 0.5;
+    const dx = Math.sin(rotY);
+    const dz = Math.cos(rotY);
+    const yA = getTerrainHeight(bx - dx * half, bz - dz * half, mapData) + 0.16;
+    const yB = getTerrainHeight(bx + dx * half, bz + dz * half, mapData) + 0.16;
+    const midY = (yA + yB) * 0.5 - thickness * 0.5 - 0.08;
+    const pitchX = Math.atan2(yA - yB, length);
+    return { pos: [bx, midY, bz] as [number, number, number], rot: [pitchX, rotY, 0] as [number, number, number] };
+  };
+
+  const b1 = getBridgePose(-159.1, 168.8, 2.5345, 28, 0.38);
+  const b2 = getBridgePose(-455.0, 45.0, -2.5473, 22, 0.36);
+  const b3 = getBridgePose(465.2, -97.2, -0.088, 42, 0.56);
+
   return (
     <group>
       {/* Stylized anime water ribbons for Wisteria River (y=0.4) & Town Stream (y=1.6) */}
@@ -377,9 +394,9 @@ export default function TownProps() {
         </mesh>
       </group>
 
-      {/* Bridge 1: Main Town Wooden Bridge at (-159.1, +168.8) */}
-      <group position={[-159.1, 5.4, 168.8]} rotation={[0, 2.5345, 0]}>
-        <mesh position={[0, 0.04, 0]} receiveShadow>
+      {/* Bridge 1: Main Town Wooden Bridge at (-159.1, +168.8) — slope-aligned cleanly beneath asphalt */}
+      <group position={b1.pos} rotation={b1.rot}>
+        <mesh position={[0, 0, 0]} receiveShadow>
           <boxGeometry args={[14.8, 0.38, 28]} />
           <meshStandardMaterial color="#9c6c46" map={woodPBR.map} roughness={0.85} />
         </mesh>
@@ -391,9 +408,9 @@ export default function TownProps() {
         ))}
       </group>
 
-      {/* Bridge 2: North Trail Wooden Bridge at (-455, +45) */}
-      <group position={[-455.0, 4.36, 45.0]} rotation={[0, -2.5473, 0]}>
-        <mesh position={[0, 0.04, 0]} receiveShadow>
+      {/* Bridge 2: North Trail Wooden Bridge at (-455, +45) — slope-aligned cleanly beneath asphalt */}
+      <group position={b2.pos} rotation={b2.rot}>
+        <mesh position={[0, 0, 0]} receiveShadow>
           <boxGeometry args={[9.4, 0.36, 22]} />
           <meshStandardMaterial color="#91623d" roughness={0.86} />
         </mesh>
@@ -405,9 +422,9 @@ export default function TownProps() {
         ))}
       </group>
 
-      {/* Bridge 3: Coastal Harbor Stone Bridge at (+465.2, -97.2) */}
-      <group position={[465.2, 3.38, -97.2]} rotation={[0, -0.088, 0]}>
-        <mesh position={[0, 0.06, 0]} receiveShadow>
+      {/* Bridge 3: Coastal Harbor Stone Bridge at (+465.2, -97.2) — slope-aligned cleanly beneath asphalt */}
+      <group position={b3.pos} rotation={b3.rot}>
+        <mesh position={[0, 0, 0]} receiveShadow>
           <boxGeometry args={[15.4, 0.56, 42]} />
           <meshStandardMaterial color="#d8d4cc" map={pavingPBR.map} roughness={0.85} />
         </mesh>
