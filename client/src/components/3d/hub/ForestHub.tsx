@@ -17,6 +17,7 @@ import GhibliRailway from "../../../world/GhibliRailway";
 import RoadSystem from "../../../world/RoadSystem";
 import TownCorridor from "../../../world/TownCorridor";
 import TownProps from "../../../world/TownProps";
+import TrafficSystem from "../../../traffic/TrafficSystem";
 import WindTurbines from "./WindTurbines";
 import { getRoadEdgeClearance, getTerrainHeight, getTerrainNormal } from "../../../world/terrainUtils";
 import GhibliLODForest from "../GhibliLODForest";
@@ -405,6 +406,9 @@ export default function ForestHub() {
 
       {/* Scenic closed-loop railway & painted crimson-cream Ghibli locomotive engine */}
       <GhibliRailway />
+
+      {/* Lightweight point-based, viewport-gated country traffic (mint kei + rust wagon) */}
+      <TrafficSystem />
 
       {/* Developer-Only 3D World Editor camera + gizmos */}
       {editorActive && (
