@@ -12,6 +12,8 @@ import { useForestMapStore } from "../store/useForestMapStore";
 import { IS_MOBILE_GPU } from "../utils/device";
 import { useAnimeWaterMaterial } from "./useAnimeWaterMaterial";
 import { registerDrivableMesh } from "./colliderRegistry";
+import { registerBoxObstacles } from "./obstacleColliders";
+import type { BoxObstacle } from "./obstacleColliders";
 import { TOWN_STREAM_POINTS, WISTERIA_RIVER_POINTS } from "./generateOpenWorldMap";
 import { getTerrainHeight, sampleRoadSpline } from "./terrainUtils";
 import { WETNESS_UNIFORM } from "./wetRoadShader";
@@ -21,6 +23,7 @@ export const HOUSE_TEAL_PATH = "/models/house_teal.glb";
 export const HOUSE_VERANDA_PATH = "/models/house_jp_veranda.glb";
 export const CAFE_MODEL_PATH = "/models/cafe_roast_pine.glb";
 export const STREETLAMP_MODEL_PATH = "/models/streetlamp_town.glb";
+export const TIMBER_BRIDGE_PATH = "/models/bridge_timber_arch.glb";
 
 class TownAssetBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -307,15 +310,186 @@ function GroundedGLBModel({
   );
 }
 
+interface BridgePose {
+  pos: [number, number, number];
+  rotY: number;
+  pitchX: number;
+  euler: THREE.Euler;
+  width: number;
+  scale: [number, number, number];
+  halfSpan: number;
+}
+
+function computeSplineBridgePose(
+  mapData: ReturnType<typeof useForestMapStore.getState>["mapData"],
+  roadId: string,
+  targetX: number,
+  targetZ: number,
+  length: number,
+  deckLift: number,
+  sourceWidth = 14.4,
+  scaleY = 1.0
+): BridgePose {
+  const road = mapData.roads.find((r) => r.id === roadId);
+  if (!road) {
+    return {
+      pos: [targetX, getTerrainHeight(targetX, targetZ, mapData) + deckLift, targetZ],
+      rotY: 0,
+      pitchX: 0,
+      euler: new THREE.Euler(0, 0, 0, "YXZ"),
+      width: sourceWidth,
+      scale: [1, scaleY, length / 28],
+      halfSpan: length * 0.5,
+    };
+  }
+  const pts = sampleRoadSpline(road, 2.0);
+  let bestIdx = 0;
+  let bestD = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const d = Math.hypot(pts[i].x - targetX, pts[i].z - targetZ);
+    if (d < bestD) {
+      bestD = d;
+      bestIdx = i;
+    }
+  }
+  const cp = pts[bestIdx];
+  const stepBack = Math.max(0, bestIdx - Math.round(length * 0.25));
+  const stepFwd = Math.min(pts.length - 1, bestIdx + Math.round(length * 0.25));
+  const pA = pts[stepBack];
+  const pB = pts[stepFwd];
+  const dx = pB.x - pA.x;
+  const dz = pB.z - pA.z;
+  const span = Math.max(1, Math.hypot(dx, dz));
+  const rotY = Math.atan2(dx, dz);
+  const pitchX = Math.atan2(pA.y - pB.y, span);
+  const width = road.width + 1.4;
+  return {
+    pos: [cp.x, cp.y + deckLift, cp.z],
+    rotY,
+    pitchX,
+    euler: new THREE.Euler(pitchX, rotY, 0, "YXZ"),
+    width,
+    scale: [width / sourceWidth, scaleY, length / 28],
+    halfSpan: length * 0.5,
+  };
+}
+
+/**
+ * Compact Japanese timber arch bridge (/models/bridge_timber_arch.glb, 1,392 tris, 25.7 KB).
+ * Origin (0,0,0) sits strictly at top-center of Bridge_Deck (span 28m along Z, clear width 14.4m along X).
+ * Registers Bridge_Deck as a drivable mesh collider and both side railings as oriented BoxObstacles.
+ */
+function TimberArchBridge({
+  pose,
+  obstacleKey,
+}: {
+  pose: BridgePose;
+  obstacleKey: string;
+}) {
+  const gltf = useGLTF(TIMBER_BRIDGE_PATH, true);
+  const deckRef = useRef<THREE.Mesh | null>(null);
+
+  const { scene: cloned, edgeGeos, edgeMat } = useMemo(() => {
+    const c = gltf.scene.clone(true);
+    const geos: THREE.EdgesGeometry[] = [];
+    const inkMat = new THREE.LineBasicMaterial({ color: "#242126", transparent: true, opacity: 0.72 });
+
+    c.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const isDeck = obj.name.toLowerCase().includes("bridge_deck");
+      obj.castShadow = !IS_MOBILE_GPU && !isDeck;
+      obj.receiveShadow = true;
+
+      const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const nextList = list.map((raw) => {
+        const m = raw.clone() as THREE.MeshStandardMaterial;
+        const mn = m.name.toLowerCase();
+        if (m.isMeshStandardMaterial && mn.includes("moss")) {
+          // Tone Blender bright moss cap down to a natural Ghibli olive-moss
+          m.color.set("#4a6b39");
+          m.roughness = 0.94;
+        }
+        return m;
+      });
+      obj.material = Array.isArray(obj.material) ? nextList : nextList[0];
+
+      if (obj.geometry && !obj.name.toLowerCase().includes("abutment")) {
+        const eg = new THREE.EdgesGeometry(obj.geometry, 36);
+        geos.push(eg);
+        const lines = new THREE.LineSegments(eg, inkMat);
+        lines.raycast = () => {};
+        obj.add(lines);
+      }
+    });
+
+    return { scene: c, edgeGeos: geos, edgeMat: inkMat };
+  }, [gltf.scene]);
+
+  useEffect(() => {
+    let foundDeck: THREE.Mesh | null = null;
+    cloned.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.name.toLowerCase().includes("bridge_deck")) {
+        foundDeck = obj;
+      }
+    });
+    deckRef.current = foundDeck;
+    const unregDeck = registerDrivableMesh(deckRef.current, "bridge");
+
+    const cosY = Math.cos(pose.rotY);
+    const sinY = Math.sin(pose.rotY);
+    const railOffsetX = 6.96 * pose.scale[0];
+    const railHalfZ = 14.0 * pose.scale[2];
+    const railHalfX = 0.36;
+    const [cx, , cz] = pose.pos;
+
+    const railings: BoxObstacle[] = [
+      {
+        x: cx - railOffsetX * cosY,
+        z: cz + railOffsetX * sinY,
+        hx: railHalfX,
+        hz: railHalfZ,
+        cosY,
+        sinY,
+      },
+      {
+        x: cx + railOffsetX * cosY,
+        z: cz - railOffsetX * sinY,
+        hx: railHalfX,
+        hz: railHalfZ,
+        cosY,
+        sinY,
+      },
+    ];
+    const unregRails = registerBoxObstacles(obstacleKey, railings);
+
+    return () => {
+      unregDeck();
+      unregRails();
+      edgeGeos.forEach((g) => g.dispose());
+      edgeMat.dispose();
+    };
+  }, [cloned, edgeGeos, edgeMat, obstacleKey, pose.pos, pose.rotY, pose.scale]);
+
+  return (
+    <primitive
+      object={cloned}
+      position={pose.pos}
+      rotation={pose.euler}
+      scale={pose.scale}
+    />
+  );
+}
+
 function buildWaterRibbon(
   points: [number, number][],
   y: number,
-  width: number
+  width: number,
+  segments = 110
 ): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(
     points.map(([x, z]) => new THREE.Vector3(x, y, z))
   );
-  const samples = curve.getPoints(80);
+  const samples = curve.getPoints(segments);
   const n = samples.length;
   const pos = new Float32Array(n * 2 * 3);
   const uvs = new Float32Array(n * 2 * 2);
@@ -532,8 +706,8 @@ export default function TownProps() {
   }, [buildings, lamps, pois, mapData.roads, terrainVersion]);
 
   const fairyGeo = useMemo(() => new THREE.SphereGeometry(0.13, 6, 6), []);
-  const wisteriaRiverGeo = useMemo(() => buildWaterRibbon(WISTERIA_RIVER_POINTS, 0.4, 34), []);
-  const townStreamGeo = useMemo(() => buildWaterRibbon(TOWN_STREAM_POINTS, 1.6, 18), []);
+  const wisteriaRiverGeo = useMemo(() => buildWaterRibbon(WISTERIA_RIVER_POINTS, 0.4, 42, 120), []);
+  const townStreamGeo = useMemo(() => buildWaterRibbon(TOWN_STREAM_POINTS, 1.6, 26, 120), []);
 
   useEffect(() => {
     return () => {
@@ -611,80 +785,25 @@ export default function TownProps() {
   const overlookY = overlookPOI ? getTerrainHeight(overlookPOI.x, overlookPOI.z, mapData) : 116;
   const plazaY = getTerrainHeight(-300, 265, mapData);
 
-  // Exact spline-aligned bridge helper: snaps center, yaw & pitch STRICTLY onto the official
-  // road spline (NEVER the carved underwater riverbed!) so ZERO brown planks ever clip the lane!
-  const getSplineBridgePose = (
-    roadId: string,
-    targetX: number,
-    targetZ: number,
-    length: number,
-    thickness: number
-  ) => {
-    const road = mapData.roads.find((r) => r.id === roadId);
-    if (!road) {
-      return {
-        pos: [targetX, getTerrainHeight(targetX, targetZ, mapData) - thickness * 0.5, targetZ] as [number, number, number],
-        rot: [0, 0, 0] as [number, number, number],
-        width: 13.0,
-      };
-    }
-    const pts = sampleRoadSpline(road, 2.0);
-    let bestIdx = 0;
-    let bestD = Infinity;
-    for (let i = 0; i < pts.length; i++) {
-      const d = Math.hypot(pts[i].x - targetX, pts[i].z - targetZ);
-      if (d < bestD) {
-        bestD = d;
-        bestIdx = i;
-      }
-    }
-    const cp = pts[bestIdx];
-    const stepBack = Math.max(0, bestIdx - Math.round(length * 0.25));
-    const stepFwd = Math.min(pts.length - 1, bestIdx + Math.round(length * 0.25));
-    const pA = pts[stepBack];
-    const pB = pts[stepFwd];
-    const dx = pB.x - pA.x;
-    const dz = pB.z - pA.z;
-    const span = Math.max(1, Math.hypot(dx, dz));
-    const rotY = Math.atan2(dx, dz);
-    const pitchX = Math.atan2(pA.y - pB.y, span);
-    // Keep deck strictly beneath the asphalt surface (+0.04m ribbon sits cleanly on top)
-    const deckY = cp.y - thickness * 0.5 - 0.14;
-    return {
-      pos: [cp.x, deckY, cp.z] as [number, number, number],
-      rot: [pitchX, rotY, 0] as [number, number, number],
-      width: road.width + 1.4,
-    };
-  };
+  // Timber arch bridges: top of Bridge_Deck sits dead-flush with approaching road ribbon (+0.048 / +0.028)
+  // Exact YXZ Euler order so pitch tilts cleanly along bridge forward axis.
+  const b1 = useMemo(() => computeSplineBridgePose(mapData, "main-highway", -159.33, 169.22, 28, 0.048, 14.4, 1.0), [mapData]);
+  const b2 = useMemo(() => computeSplineBridgePose(mapData, "west-mountain-trail", -455.0, 45.0, 22, 0.028, 14.4, 0.92), [mapData]);
+  const b3 = useMemo(() => computeSplineBridgePose(mapData, "coastal-road", 465.2, -97.2, 42, -0.42, 14.4, 1.0), [mapData]);
 
-  const b1 = getSplineBridgePose("main-highway", -159.1, 168.8, 28, 0.38);
-  const b2 = getSplineBridgePose("west-mountain-trail", -455.0, 45.0, 22, 0.36);
-  const b3 = getSplineBridgePose("coastal-road", 465.2, -97.2, 42, 0.56);
-
-  const bridge1Ref = useRef<THREE.Mesh>(null);
-  const bridge2Ref = useRef<THREE.Mesh>(null);
   const bridge3Ref = useRef<THREE.Mesh>(null);
 
-  useEffect(() => {
-    const u1 = registerDrivableMesh(bridge1Ref.current, "bridge");
-    const u2 = registerDrivableMesh(bridge2Ref.current, "bridge");
-    const u3 = registerDrivableMesh(bridge3Ref.current, "bridge");
-    return () => {
-      u1();
-      u2();
-      u3();
-    };
-  }, [mapData]);
+  useEffect(() => registerDrivableMesh(bridge3Ref.current, "bridge"), [mapData]);
 
   return (
     <group>
-      {/* Stylized anime water ribbons for Wisteria River (y=0.4) & Town Stream (y=1.6) */}
-      <mesh geometry={wisteriaRiverGeo} material={riverWaterMat} />
-      <mesh geometry={townStreamGeo} material={riverWaterMat} />
+      {/* Stylized anime flowing water ribbons for Wisteria River (y=0.4) & Town Stream (y=1.6) */}
+      <mesh geometry={wisteriaRiverGeo} material={riverWaterMat} renderOrder={1} />
+      <mesh geometry={townStreamGeo} material={riverWaterMat} renderOrder={1} />
 
       {/* Hidden Waterfall Pool + plunging curtain from y=44 cliff at (+176, -330) */}
       <group position={[176, 0, -330]}>
-        <mesh position={[0, 0.44, 0]} rotation={[-Math.PI / 2, 0, 0]} material={riverWaterMat}>
+        <mesh position={[0, 0.44, 0]} rotation={[-Math.PI / 2, 0, 0]} material={riverWaterMat} renderOrder={1}>
           <circleGeometry args={[46, 28]} />
         </mesh>
         <mesh position={[0, 22, -26]} rotation={[0.16, 0, 0]}>
@@ -697,43 +816,16 @@ export default function TownProps() {
         </mesh>
       </group>
 
-      {/* Bridge 1: Main Town Wooden Bridge — spline-aligned cleanly beneath asphalt */}
-      <group position={b1.pos} rotation={b1.rot}>
-        <mesh ref={bridge1Ref} position={[0, 0, 0]} receiveShadow>
-          <boxGeometry args={[b1.width, 0.38, 28]} />
-          <meshStandardMaterial color="#9c6c46" map={woodPBR.map} roughness={0.85} />
-        </mesh>
-        {([-b1.width * 0.5, b1.width * 0.5] as const).map((bx) => (
-          <mesh key={bx} position={[bx, 0.72, 0]} castShadow={!IS_MOBILE_GPU}>
-            <boxGeometry args={[0.4, 1.15, 28.2]} />
-            <meshStandardMaterial color="#5c3a21" roughness={0.88} />
-          </mesh>
-        ))}
-        {/* Support piers extending down into carved streambed */}
-        {([-b1.width * 0.35, b1.width * 0.35] as const).map((px) => (
-          <mesh key={`p1-${px}`} position={[px, -3.2, 0]}>
-            <boxGeometry args={[0.9, 6.2, 1.4]} />
-            <meshStandardMaterial color="#5c564f" roughness={0.95} />
-          </mesh>
-        ))}
-      </group>
-
-      {/* Bridge 2: North Trail Wooden Bridge — spline-aligned cleanly beneath asphalt */}
-      <group position={b2.pos} rotation={b2.rot}>
-        <mesh ref={bridge2Ref} position={[0, 0, 0]} receiveShadow>
-          <boxGeometry args={[b2.width, 0.36, 22]} />
-          <meshStandardMaterial color="#91623d" roughness={0.86} />
-        </mesh>
-        {([-b2.width * 0.5, b2.width * 0.5] as const).map((bx) => (
-          <mesh key={bx} position={[bx, 0.68, 0]}>
-            <boxGeometry args={[0.36, 1.05, 22.2]} />
-            <meshStandardMaterial color="#4a3222" roughness={0.88} />
-          </mesh>
-        ))}
-      </group>
+      {/* Bridge 1 & 2: Japanese Timber Arch Bridges spanning continuous Town Stream */}
+      <TownAssetBoundary>
+        <Suspense fallback={null}>
+          <TimberArchBridge pose={b1} obstacleKey="bridge_timber_b1_railings" />
+          <TimberArchBridge pose={b2} obstacleKey="bridge_timber_b2_railings" />
+        </Suspense>
+      </TownAssetBoundary>
 
       {/* Bridge 3: Coastal Harbor Stone Bridge — spline-aligned cleanly beneath asphalt */}
-      <group position={b3.pos} rotation={b3.rot}>
+      <group position={b3.pos} rotation={b3.euler}>
         <mesh ref={bridge3Ref} position={[0, 0, 0]} receiveShadow>
           <boxGeometry args={[b3.width, 0.56, 42]} />
           <meshStandardMaterial color="#d8d4cc" map={pavingPBR.map} roughness={0.85} />
@@ -946,3 +1038,4 @@ useGLTF.preload(HOUSE_TEAL_PATH, true);
 useGLTF.preload(HOUSE_VERANDA_PATH, true);
 useGLTF.preload(CAFE_MODEL_PATH, true);
 useGLTF.preload(STREETLAMP_MODEL_PATH, true);
+useGLTF.preload(TIMBER_BRIDGE_PATH, true);

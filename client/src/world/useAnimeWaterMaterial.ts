@@ -45,7 +45,8 @@ function createAnimeWaterMaterial(
 ): THREE.ShaderMaterial {
   const p = ANIME_WATER_PALETTES[initialTimeOfDay];
   return new THREE.ShaderMaterial({
-    transparent: false,
+    transparent: isRiver,
+    depthWrite: !isRiver,
     fog: true,
     uniforms: {
       ...THREE.UniformsLib.fog,
@@ -105,9 +106,13 @@ function createAnimeWaterMaterial(
         vec2 p = vWorldPos.xz;
         float t = uTime;
 
-        // Animated dual-layer stylized ripples
-        vec2 uv1 = p * (uIsRiver > 0.5 ? 0.14 : 0.045) + vec2(t * 0.22, -t * 0.14);
-        vec2 uv2 = p * (uIsRiver > 0.5 ? 0.24 : 0.085) + vec2(-t * 0.18, t * 0.2);
+        // Animated dual-layer stylized ripples (scrolls smoothly along river downstream UV!)
+        vec2 uv1 = uIsRiver > 0.5
+          ? vec2(vUv.x * 3.8 + sin(vUv.y * 2.2 - t * 0.9) * 0.18, vUv.y * 1.45 - t * 0.62)
+          : p * 0.045 + vec2(t * 0.22, -t * 0.14);
+        vec2 uv2 = uIsRiver > 0.5
+          ? vec2(vUv.x * 7.2 - sin(vUv.y * 3.1 - t * 1.2) * 0.12, vUv.y * 2.6 - t * 0.98)
+          : p * 0.085 + vec2(-t * 0.18, t * 0.2);
         float w1 = noise(uv1);
         float w2 = noise(uv2);
         float wave = w1 * 0.6 + w2 * 0.4;
@@ -115,11 +120,19 @@ function createAnimeWaterMaterial(
         // Turquoise-to-cobalt gradient (coastal depth from X shoreline or river edge UV)
         float depthT;
         float shoreFoam = 0.0;
+        float outAlpha = 1.0;
         if (uIsRiver > 0.5) {
           float edgeDist = abs(vUv.x - 0.5) * 2.0;
-          depthT = clamp(1.0 - edgeDist * 0.85, 0.0, 1.0);
-          float foamBand = smoothstep(0.68, 0.88, edgeDist + (wave - 0.5) * 0.22);
-          shoreFoam = step(0.45, foamBand) * 0.92;
+          float edgeWarp = (w1 - 0.5) * 0.18 + (w2 - 0.5) * 0.10;
+          float warpedEdge = edgeDist + edgeWarp;
+          depthT = clamp(1.0 - warpedEdge * 0.88, 0.0, 1.0);
+          // Soft organic painted Ghibli bank-edge foam (no harsh binary white stripe!)
+          float bankFoam = smoothstep(0.56, 0.84, warpedEdge) * (1.0 - smoothstep(0.86, 1.02, warpedEdge));
+          float flowStreaks = smoothstep(0.60, 0.84, sin((vUv.y * 5.2 - t * 1.85) + w1 * 3.6) * 0.5 + 0.5);
+          flowStreaks *= smoothstep(0.18, 0.72, w2) * (1.0 - edgeDist * 0.75);
+          shoreFoam = bankFoam * 0.62 + flowStreaks * 0.28;
+          // Soft feathered bank alpha blend so river dissolves naturally into grassy banks
+          outAlpha = 1.0 - smoothstep(0.68, 0.98, warpedEdge);
         } else {
           // Approximate coastal shoreline band smoothly along eastern ocean x = 440..660
           float approxCoast = 510.0 + sin(p.y * 0.006) * 58.0 + cos(p.y * 0.014) * 26.0;
@@ -151,10 +164,10 @@ function createAnimeWaterMaterial(
         col += uSunTint * glint * 0.58;
 
         // Crisp stylized white wave crests & shoreline foam
-        float crest = smoothstep(0.76, 0.82, wave) * 0.32;
+        float crest = smoothstep(0.76, 0.82, wave) * (uIsRiver > 0.5 ? 0.24 : 0.32);
         col = mix(col, uFoam, clamp(shoreFoam + crest, 0.0, 1.0));
 
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(col, outAlpha);
         #include <fog_fragment>
       }
     `,

@@ -359,6 +359,21 @@ export function getBakedHeightfield(mapData: ForestMapData): BakedHeightfield {
     heights.set(tmp);
   }
 
+  // 4. Preserve carved riverbeds & stream trenches underneath bridges (Town Stream & Wisteria River)
+  // so road-corridor flattening & Gaussian smoothing NEVER fill the river with green grass!
+  for (let r = 0; r < rows; r++) {
+    const wz = -halfZ + r * cellZ;
+    const rowOff = r * stride;
+    for (let c = 0; c < stride; c++) {
+      const wx = -halfX + c * cellX;
+      const idx = rowOff + c;
+      const rawH = getRawTerrainHeight(wx, wz, mapData);
+      if (rawH < 1.55) {
+        heights[idx] = Math.min(heights[idx], rawH);
+      }
+    }
+  }
+
   cachedHeightfield = {
     roadsRef: mapData.roads,
     heightsRef: mapData.terrain.heights,

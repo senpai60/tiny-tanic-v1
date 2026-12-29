@@ -241,18 +241,19 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
   ];
 
   const roads: RoadDef[] = [
-    // Road 1 — Pinehaven Town 4x3 Tilted Grid (38° diagonal)
-    { id: "town-u0", points: [rotTown(-150, -90), rotTown(0, -90), rotTown(140, -90)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
-    { id: "town-u1", points: [rotTown(-150, -10), rotTown(0, -10), rotTown(140, -10)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
-    { id: "town-u2", points: [rotTown(-150, 75), rotTown(0, 75), rotTown(140, 75)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
-    { id: "town-v0", points: [rotTown(-130, -110), rotTown(-130, 0), rotTown(-130, 100)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
-    { id: "town-v1", points: [rotTown(-45, -110), rotTown(-45, 0), rotTown(-45, 100)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
-    { id: "town-v2", points: [rotTown(45, -110), rotTown(45, 0), rotTown(45, 100)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
-    { id: "town-v3", points: [rotTown(130, -110), rotTown(130, 0), rotTown(130, 100)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
-    // West Exit Road
+    // Road 1 — Pinehaven Town 4x3 Tilted Grid (38° diagonal), trimmed EXACTLY to outer box
+    // (lx: [-130, +130], lz: [-90, +75]) — ZERO dangling dead-end stubs on any corner!
+    { id: "town-u0", points: [rotTown(-130, -90), rotTown(0, -90), rotTown(130, -90)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
+    { id: "town-u1", points: [rotTown(-130, -10), rotTown(0, -10), rotTown(130, -10)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
+    { id: "town-u2", points: [rotTown(-130, 75), rotTown(0, 75), rotTown(130, 75)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
+    { id: "town-v0", points: [rotTown(-130, -90), rotTown(-130, 0), rotTown(-130, 75)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
+    { id: "town-v1", points: [rotTown(-45, -90), rotTown(-45, 0), rotTown(-45, 75)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
+    { id: "town-v2", points: [rotTown(45, -90), rotTown(45, 0), rotTown(45, 75)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
+    { id: "town-v3", points: [rotTown(130, -90), rotTown(130, 0), rotTown(130, 75)], width: 10, surface: "asphalt_yellow", leftEdge: "none", rightEdge: "none", chevrons: false },
+    // West Exit Road — snaps exact 0.00m onto SW corner (u2 / v0)
     {
       id: "town-west-exit",
-      points: [[-420, 5, 220], [-580, 7, 270], [-800, 12, 330]],
+      points: [rotTown(-130, 75, 5.0), [-580, 7, 270], [-800, 12, 330]],
       width: 11,
       surface: "asphalt_yellow",
       leftEdge: "none",
@@ -260,12 +261,13 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
       chevrons: false,
     },
 
-    // Road 2 — Main Emerald Forest S-Curve Highway
+    // Road 2 — Main Emerald Forest S-Curve Highway — snaps exact 0.00m onto town u0 / v2 junction!
     {
       id: "main-highway",
       points: [
-        [-220, 5.2, 220],
-        [-160, 5.5, 170], // Town Bridge
+        rotTown(45, -90, 5.2),
+        [-160, 5.5, 170],   // Town Bridge
+        [-125, 10.2, 115],  // Shared exact junction with south-highway & picnic-trail!
         [-130, 10.5, 90],
         [-150, 14.5, 30],
         [-40, 18.0, -35],
@@ -280,11 +282,11 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
       chevrons: true,
     },
 
-    // Road 3 — South Forest Highway Branch
+    // Road 3 — South Forest Highway Branch (exact shared height y=10.2 at [-125, 115]!)
     {
       id: "south-highway",
       points: [
-        [-125, 11.5, 115],
+        [-125, 10.2, 115],
         [35, 14.5, 145],
         [85, 15.0, 240],
         [40, 13.5, 380],
@@ -382,7 +384,7 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
     // Road 8 — Paved North Connector & Dirt Forest Trails
     {
       id: "picnic-trail",
-      points: [[-125, 11.5, 115], [-55, 14, 100], [80, 16, 135], [184, 15, 90], [320, 15, 250], [522, 17, 250]],
+      points: [[-125, 10.2, 115], [-55, 14, 100], [80, 16, 135], [184, 15, 90], [320, 15, 250], [522, 17, 250]],
       width: 7.5,
       surface: "gravel",
       leftEdge: "none",
@@ -409,7 +411,7 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
     },
     {
       id: "west-mountain-trail",
-      points: [[-415, 5.0, 145], [-455, 4.5, 45], [-580, 16, -140], [-530, 28, -230]],
+      points: [rotTown(-130, -10, 5.0), [-455, 4.5, 45], [-580, 16, -140], [-530, 28, -230]],
       width: 7.5,
       surface: "gravel",
       leftEdge: "none",
@@ -499,6 +501,23 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
 
   // Carve roads cleanly underneath EVERY spline with smooth embankments
   base.terrain.heights = carveRoadsIntoTerrain(base);
+
+  // Smoothly flatten every multi-road junction pad so green terrain wedges NEVER poke
+  // between diverging splines on slopes!
+  const junctionFlats: ReadonlyArray<[number, number, number, number]> = [
+    [-125, 115, 18, 10.12],  // main-highway / south-highway / picnic-trail
+    [184, 90, 16, 14.92],    // picnic-trail / umihama-ridge-drive
+    [270, -14, 17, 34.92],   // umihama-slope / ridge-drive / north-connector
+    [450, -14, 16, 9.42],    // umihama-slope / coastal-road oceanfront T-junction
+    [522, 250, 15, 16.92],   // picnic-trail / coastal-road
+    [35, -100, 16, 20.92],   // main-highway / north-connector
+    [155, -85, 14, 22.92],   // north-connector / waterfall-trail
+    [-100, -185, 18, 23.92], // main-highway / cloudpeak-pass
+  ];
+  for (const [jx, jz, jr, jy] of junctionFlats) {
+    base.terrain.heights = applyTerrainBrush(base, jx, jz, jr, 0.92, "flatten", jy);
+  }
+
   base.terrain.heights = applyTerrainBrush(base, -256, -400, 42, 1.0, "flatten", 116.0);
   base.terrain.heights = applyTerrainBrush(base, 184, 90, 24, 1.0, "flatten", 15.0);
   base.terrain.heights = applyTerrainBrush(base, 505, -215, 28, 1.0, "flatten", 2.0);
@@ -527,10 +546,10 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
         h = Math.min(h, -2.4 * (1 - k) + h * k);
       }
       const sDist = minDistToPolyline(wx, wz, streamSamples);
-      if (sDist < 17) {
-        const s = Math.max(0, Math.min(1, (sDist - 8.5) / 8.5));
+      if (sDist < 19.5) {
+        const s = Math.max(0, Math.min(1, (sDist - 9.5) / 10.0));
         const k = s * s * (3 - 2 * s);
-        h = Math.min(h, -0.4 * (1 - k) + h * k);
+        h = Math.min(h, -1.1 * (1 - k) + h * k);
       }
       base.terrain.heights[idx] = round2(h);
     }

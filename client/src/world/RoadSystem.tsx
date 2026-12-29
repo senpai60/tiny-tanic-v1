@@ -142,16 +142,32 @@ function createChevronSignTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+// Clear bridge openings carved out of road ribbons so real timber arch decks & curved ribs
+// show cleanly with ZERO grey asphalt hanging through the arch span and ZERO gap at either end!
+const BRIDGE_DECK_OPENINGS: ReadonlyArray<{ roadId: string; x: number; z: number; halfSpan: number }> = [
+  { roadId: "main-highway", x: -159.33, z: 169.22, halfSpan: 11.4 },
+  { roadId: "west-mountain-trail", x: -455.0, z: 45.0, halfSpan: 8.6 },
+];
+
+function isPointInsideBridgeOpening(roadId: string, x: number, z: number): boolean {
+  for (let i = 0; i < BRIDGE_DECK_OPENINGS.length; i++) {
+    const o = BRIDGE_DECK_OPENINGS[i];
+    if (o.roadId === roadId && Math.hypot(x - o.x, z - o.z) < o.halfSpan) return true;
+  }
+  return false;
+}
+
 function buildRoadRibbon(road: RoadDef, mapData: ForestMapData, extraHalfWidth = 0): THREE.BufferGeometry {
   const pts = sampleRoadSpline(road, 2.5);
   const n = pts.length;
-  // 4 verts per ring: left skirt bottom (-0.35m), left edge, right edge, right skirt bottom (-0.35m)
-  // Prevents floating road edges on steep mountain slopes AND matches carved corridor (+0.04m above)!
+  // Deepened skirt (1.4m) keeps EVERY road edge anchored cleanly into steep hills with zero slivers!
   const positions = new Float32Array(n * 4 * 3);
   const uvs = new Float32Array(n * 4 * 2);
   const indices: number[] = [];
   const half = road.width / 2 + extraHalfWidth;
-  const skirtDrop = 0.35;
+  const skirtDrop = 1.4;
+  // Layer separation: gravel sits slightly under asphalt so dirt trails tuck smoothly at junctions!
+  const surfLift = road.surface === "gravel" ? 0.02 : 0.045;
   let dist = 0;
 
   for (let i = 0; i < n; i++) {
@@ -164,8 +180,7 @@ function buildRoadRibbon(road: RoadDef, mapData: ForestMapData, extraHalfWidth =
     const lz = p.z - p.nz * half;
     const rx = p.x + p.nx * half;
     const rz = p.z + p.nz * half;
-    // Matches carved corridor targetY (rawY - 0.08) + 0.12 = rawY + 0.04m clean clearance!
-    const y = Math.max(p.y, getRawTerrainHeight(p.x, p.z, mapData)) + 0.04;
+    const y = Math.max(p.y, getRawTerrainHeight(p.x, p.z, mapData)) + surfLift;
 
     const vBase = i * 12;
     positions[vBase] = lx;      positions[vBase + 1] = y - skirtDrop; positions[vBase + 2] = lz;
@@ -181,6 +196,9 @@ function buildRoadRibbon(road: RoadDef, mapData: ForestMapData, extraHalfWidth =
     uvs[uBase + 6] = 1; uvs[uBase + 7] = v;
 
     if (i < n - 1) {
+      const mx = (p.x + pts[i + 1].x) * 0.5;
+      const mz = (p.z + pts[i + 1].z) * 0.5;
+      if (isPointInsideBridgeOpening(road.id, mx, mz)) continue;
       const r0 = i * 4;
       const r1 = (i + 1) * 4;
       // Left skirt
@@ -195,6 +213,66 @@ function buildRoadRibbon(road: RoadDef, mapData: ForestMapData, extraHalfWidth =
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a terrain-conforming draped junction pad with downward edge skirt so intersections
+ * on hillsides NEVER float as flat grey pancakes or get cut in half by green slopes!
+ */
+function buildJunctionPadGeometry(
+  cx: number,
+  cz: number,
+  radius: number,
+  centerY: number,
+  mapData: ForestMapData
+): THREE.BufferGeometry {
+  const segs = 24;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  // Vertex 0: center hub
+  positions.push(cx, centerY, cz);
+  uvs.push(0.5, 0.5);
+
+  // Outer top ring (1..segs) & downward skirt ring (segs+1..2*segs)
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const vx = cx + Math.cos(a) * radius;
+    const vz = cz + Math.sin(a) * radius;
+    const ty = getRawTerrainHeight(vx, vz, mapData) + 0.032;
+    // Blend smoothly between terrain rim and center plane so intersections sit dead-flush!
+    const y = THREE.MathUtils.lerp(centerY, ty, 0.85);
+    positions.push(vx, y, vz);
+    uvs.push(0.5 + Math.cos(a) * 0.5, 0.5 + Math.sin(a) * 0.5);
+  }
+  for (let i = 0; i < segs; i++) {
+    const topIdx = 1 + i;
+    const vx = positions[topIdx * 3];
+    const vy = positions[topIdx * 3 + 1];
+    const vz = positions[topIdx * 3 + 2];
+    positions.push(vx, vy - 0.95, vz);
+    uvs.push(uvs[topIdx * 2], uvs[topIdx * 2 + 1]);
+  }
+
+  for (let i = 0; i < segs; i++) {
+    const ni = (i + 1) % segs;
+    const t0 = 1 + i;
+    const t1 = 1 + ni;
+    const s0 = 1 + segs + i;
+    const s1 = 1 + segs + ni;
+    // Top fan (CCW facing +Y)
+    indices.push(0, t1, t0);
+    // Skirt band facing outward
+    indices.push(t0, t1, s1, t0, s1, s0);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -583,11 +661,11 @@ function RoadMesh({
         map: sandPBR.map,
         roughness: 0.92,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       });
     }
-    return buildGhibliAsphaltMaterial(asphaltPBR.map, -2, "ghibli-road-komorebi-wet-v5");
+    return buildGhibliAsphaltMaterial(asphaltPBR.map, -3, "ghibli-road-komorebi-wet-v5");
   }, [isGravel, sandPBR.map, asphaltPBR.map]);
 
   useEffect(() => {
@@ -638,8 +716,8 @@ function RoadMesh({
             depthWrite={false}
             roughness={0.86}
             polygonOffset
-            polygonOffsetFactor={-4}
-            polygonOffsetUnits={-4}
+            polygonOffsetFactor={-5}
+            polygonOffsetUnits={-5}
           />
         </mesh>
       )}
@@ -743,6 +821,8 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
       for (let b = a + 1; b < allSampled.length; b++) {
         const ga = allSampled[a];
         const gb = allSampled[b];
+        // Skip gravel-only intersections so grey asphalt discs never drop onto dirt trails
+        if (ga.road.surface === "gravel" && gb.road.surface === "gravel") continue;
         for (let i = 0; i < ga.pts.length; i += 2) {
           const pa = ga.pts[i];
           for (let j = 0; j < gb.pts.length; j += 2) {
@@ -751,11 +831,11 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
               const mx = (pa.x + pb.x) / 2;
               const mz = (pa.z + pb.z) / 2;
               if (!junc.some((existing) => Math.hypot(existing.x - mx, existing.z - mz) < 16)) {
-                // Tight clean intersection pad matching road width (never swallows seaside promenade!)
-                const rad = Math.max(ga.road.width, gb.road.width) * 0.52 + 0.4;
+                const rad = Math.max(ga.road.width, gb.road.width) * 0.56 + 0.6;
+                const cy = Math.max((pa.y + pb.y) / 2, getRawTerrainHeight(mx, mz, mapData)) + 0.032;
                 junc.push({
                   x: mx,
-                  y: Math.max((pa.y + pb.y) / 2, getRawTerrainHeight(mx, mz, mapData)) - 0.025,
+                  y: cy,
                   z: mz,
                   r: rad,
                 });
@@ -887,6 +967,17 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
     }
   }, [stoneWalls, chevrons]);
 
+  const junctionGeos = useMemo(
+    () => junctions.map((jc) => buildJunctionPadGeometry(jc.x, jc.z, jc.r, jc.y, mapData)),
+    [junctions, mapData]
+  );
+
+  useEffect(() => {
+    return () => {
+      for (const g of junctionGeos) g.dispose();
+    };
+  }, [junctionGeos]);
+
   return (
     <group>
       {roads.map((road) => (
@@ -898,16 +989,13 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
         />
       ))}
 
-      {junctions.map((jc, i) => (
+      {junctionGeos.map((geo, i) => (
         <mesh
           key={`junc-${i}`}
-          position={[jc.x, jc.y - 0.012, jc.z]}
-          rotation={[-Math.PI / 2, 0, 0]}
+          geometry={geo}
           material={junctionMat}
           receiveShadow
-        >
-          <circleGeometry args={[jc.r, 24]} />
-        </mesh>
+        />
       ))}
 
       {/* Real coastal W-beam guardrails & utility poles — always cast crisp diagonal shadows! */}

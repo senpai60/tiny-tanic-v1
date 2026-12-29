@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bloom, BrightnessContrast, EffectComposer, HueSaturation } from "@react-three/postprocessing";
@@ -25,7 +25,7 @@ const HELM_CAM_Z = 5.45;
 const HELM_LOOK_Y = 1.92;
 const HELM_LOOK_Z = -6.5;
 
-function CameraRig() {
+function CameraRig({ onCursorUnlockChange }: { onCursorUnlockChange: (unlocked: boolean) => void }) {
   const gamePhase = useBoatStore((state) => state.gamePhase);
   const photoMode = useBoatStore((state) => state.photoMode);
   const editorActive = useForestMapStore((state) => state.editorActive);
@@ -46,6 +46,10 @@ function CameraRig() {
   const glanceTargetRef = useRef(0);
   const glanceIdleRef = useRef(0);
   const glanceKeysRef = useRef({ left: false, right: false });
+  const chaseLookYawRef = useRef(0);
+  const chaseLookPitchRef = useRef(0);
+  const chaseLookIdleRef = useRef(0);
+  const cursorUnlockedRef = useRef(false);
   const { camera, gl } = useThree();
   const desiredPosRef = useRef(new THREE.Vector3());
   const desiredLookRef = useRef(new THREE.Vector3());
@@ -60,6 +64,26 @@ function CameraRig() {
         target instanceof HTMLTextAreaElement ||
         Boolean(target?.isContentEditable)
       ) {
+        return;
+      }
+      if (!e.repeat && (e.code === "Backquote" || e.key === "`")) {
+        e.preventDefault();
+        const st = useBoatStore.getState();
+        if (st.gamePhase !== "HUB_FOREST" || st.worldMapOpen || st.photoMode || useForestMapStore.getState().editorActive) {
+          return;
+        }
+        const nextUnlocked = !cursorUnlockedRef.current;
+        cursorUnlockedRef.current = nextUnlocked;
+        onCursorUnlockChange(nextUnlocked);
+        if (nextUnlocked) {
+          if (document.pointerLockElement) document.exitPointerLock?.();
+        } else {
+          try {
+            gl.domElement.requestPointerLock?.();
+          } catch {
+            // Browser may block lock without mouse gesture; hover-look fallback keeps working!
+          }
+        }
         return;
       }
       if (!e.repeat && (e.code === "KeyC" || e.key === "c" || e.key === "C")) {
@@ -83,63 +107,124 @@ function CameraRig() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, []);
+  }, [gl, onCursorUnlockChange]);
 
-  // Smooth click/touch drag-to-orbit (on-foot) OR ±45° free cabin glance (RHD cockpit interior cam)
+  // Automatic zero-click mouse look in HUB_FOREST (works with Pointer Lock AND seamless hover fallback!)
+  // Toggle cursor lock/unlock anytime with Backtick (`) key.
   useEffect(() => {
     const dom = gl.domElement;
-    let dragging = false;
+    let hasLast = false;
     let lastX = 0;
     let lastY = 0;
 
-    const onDown = (e: PointerEvent) => {
+    const applyLookDelta = (dx: number, dy: number) => {
+      if (Math.abs(dx) > 120 || Math.abs(dy) > 120) return;
       const store = useBoatStore.getState();
-      if (useForestMapStore.getState().editorActive || store.photoMode || store.gamePhase !== "HUB_FOREST") return;
-      if (store.hubMode === "ROAMING" || camModeRef.current === 2) {
-        dragging = true;
-        lastX = e.clientX;
-        lastY = e.clientY;
+      if (
+        cursorUnlockedRef.current ||
+        store.worldMapOpen ||
+        store.photoMode ||
+        store.gamePhase !== "HUB_FOREST" ||
+        useForestMapStore.getState().editorActive
+      ) {
+        return;
       }
+      if (store.hubMode !== "ROAMING") {
+        if (camModeRef.current === 2) {
+          glanceTargetRef.current = THREE.MathUtils.clamp(
+            glanceTargetRef.current - dx * 0.0042,
+            -0.785,
+            0.785
+          );
+          glanceIdleRef.current = 0;
+        } else {
+          chaseLookYawRef.current = THREE.MathUtils.clamp(
+            chaseLookYawRef.current - dx * 0.0038,
+            -1.45,
+            1.45
+          );
+          chaseLookPitchRef.current = THREE.MathUtils.clamp(
+            chaseLookPitchRef.current + dy * 0.0028,
+            -0.18,
+            0.62
+          );
+          chaseLookIdleRef.current = 0;
+        }
+        return;
+      }
+      hubPlayerState.camYaw -= dx * 0.0045;
+      hubPlayerState.camPitch = Math.max(
+        0.18,
+        Math.min(0.95, hubPlayerState.camPitch + dy * 0.0038)
+      );
     };
 
-    const onMove = (e: PointerEvent) => {
-      if (!dragging) return;
-      const store = useBoatStore.getState();
+    const onMouseMove = (e: MouseEvent) => {
+      if (document.pointerLockElement === dom) {
+        applyLookDelta(e.movementX, e.movementY);
+        hasLast = false;
+        return;
+      }
+      if (!hasLast) {
+        lastX = e.clientX;
+        lastY = e.clientY;
+        hasLast = true;
+        return;
+      }
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      if (store.hubMode !== "ROAMING" && camModeRef.current === 2) {
-        glanceTargetRef.current = THREE.MathUtils.clamp(
-          glanceTargetRef.current - dx * 0.006,
-          -0.785,
-          0.785
-        );
-        glanceIdleRef.current = 0;
+      applyLookDelta(dx, dy);
+    };
+
+    const onMouseLeave = () => {
+      hasLast = false;
+    };
+
+    const onPointerDown = () => {
+      const store = useBoatStore.getState();
+      if (
+        cursorUnlockedRef.current ||
+        store.worldMapOpen ||
+        store.photoMode ||
+        store.gamePhase !== "HUB_FOREST" ||
+        useForestMapStore.getState().editorActive
+      ) {
         return;
       }
-      hubPlayerState.camYaw -= dx * 0.0065;
-      hubPlayerState.camPitch = Math.max(
-        0.22,
-        Math.min(0.95, hubPlayerState.camPitch + dy * 0.005)
-      );
+      if (document.pointerLockElement !== dom) {
+        try {
+          dom.requestPointerLock?.();
+        } catch {
+          // Graceful fallback if browser blocks pointer lock
+        }
+      }
     };
 
-    const onUp = () => {
-      dragging = false;
+    const onPointerLockChange = () => {
+      hasLast = false;
+      // If user hit Escape natively while locked, mark cursor unlocked so UI feels natural
+      if (!document.pointerLockElement && !cursorUnlockedRef.current) {
+        cursorUnlockedRef.current = true;
+        onCursorUnlockChange(true);
+      } else if (document.pointerLockElement === dom && cursorUnlockedRef.current) {
+        cursorUnlockedRef.current = false;
+        onCursorUnlockChange(false);
+      }
     };
 
-    dom.addEventListener("pointerdown", onDown);
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    dom.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseleave", onMouseLeave);
+    document.addEventListener("pointerlockchange", onPointerLockChange);
     return () => {
-      dom.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      dom.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseleave", onMouseLeave);
+      document.removeEventListener("pointerlockchange", onPointerLockChange);
     };
-  }, [gl]);
+  }, [gl, onCursorUnlockChange]);
 
   useEffect(() => {
     if (photoMode && controlsRef.current) {
@@ -189,11 +274,17 @@ function CameraRig() {
         const speedNorm = Math.min(1, speedAbs / 14.5);
         const mode = camModeRef.current;
 
-        // Calm, paced Forza Horizon spring-lagged heading yaw (silky cornering!)
+        // Calm, paced Forza Horizon spring-lagged heading yaw + gentle mouse free-look offset!
         const yawRate = mode === 2 ? 12.0 : mode === 0 ? 4.2 : 3.6;
         camYawRef.current = dampAngle(camYawRef.current, carPhysics.rotY, yawRate, dt);
-        const sinC = Math.sin(camYawRef.current);
-        const cosC = Math.cos(camYawRef.current);
+        chaseLookIdleRef.current += dt;
+        if (chaseLookIdleRef.current > 2.2 && Math.abs(carPhysics.speed) > 1.2) {
+          chaseLookYawRef.current = THREE.MathUtils.damp(chaseLookYawRef.current, 0, 2.2, dt);
+          chaseLookPitchRef.current = THREE.MathUtils.damp(chaseLookPitchRef.current, 0, 2.2, dt);
+        }
+        const effYaw = camYawRef.current + (mode === 2 ? 0 : chaseLookYawRef.current);
+        const sinC = Math.sin(effYaw);
+        const cosC = Math.cos(effYaw);
         const sinCar = Math.sin(carPhysics.rotY);
         const cosCar = Math.cos(carPhysics.rotY);
 
@@ -264,7 +355,7 @@ function CameraRig() {
 
         {
           // Signature low, wide-stance Forza Horizon chase angle (bumper/plate + sweeping road ahead!)
-          const camH = mode === 0 ? 1.92 : 2.75;
+          const camH = (mode === 0 ? 1.92 : 2.75) + chaseLookPitchRef.current * 3.8;
           const dist = camDistRef.current;
           const lookAhead = mode === 0 ? 14.5 : 13.0;
           desiredPos.set(
@@ -390,32 +481,61 @@ function ActiveSceneContent() {
 
 export default function Scene() {
   const quality = useBoatStore((state) => state.graphicsQuality);
+  const gamePhase = useBoatStore((state) => state.gamePhase);
+  const [cursorUnlocked, setCursorUnlocked] = useState(false);
+
   return (
-    <Canvas
-      shadows
-      dpr={quality === "lite" ? [1, 1.25] : [1, 1.5]}
-      gl={{
-        antialias: true,
-        preserveDrawingBuffer: true,
-        toneMapping: THREE.ACESFilmicToneMapping,
-        toneMappingExposure: 1.06,
-        outputColorSpace: THREE.SRGBColorSpace,
-      }}
-      onCreated={({ gl }) => {
-        gl.shadowMap.enabled = true;
-        gl.shadowMap.type = THREE.PCFSoftShadowMap;
-      }}
-      camera={{ position: [0, 4.6, 32], fov: 46, near: 0.25, far: 1800 }}
-    >
-      <Suspense fallback={null}>
-        <ActiveSceneContent />
-      </Suspense>
-      <CameraRig />
-      <EffectComposer multisampling={0}>
-        <Bloom mipmapBlur luminanceThreshold={0.96} intensity={0.18} />
-        <HueSaturation saturation={0.04} />
-        <BrightnessContrast brightness={0.01} contrast={0.08} />
-      </EffectComposer>
-    </Canvas>
+    <>
+      <Canvas
+        shadows
+        dpr={quality === "lite" ? [1, 1.25] : [1, 1.5]}
+        gl={{
+          antialias: true,
+          preserveDrawingBuffer: true,
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.06,
+          outputColorSpace: THREE.SRGBColorSpace,
+        }}
+        onCreated={({ gl }) => {
+          gl.shadowMap.enabled = true;
+          gl.shadowMap.type = THREE.PCFSoftShadowMap;
+        }}
+        camera={{ position: [0, 4.6, 32], fov: 46, near: 0.25, far: 1800 }}
+      >
+        <Suspense fallback={null}>
+          <ActiveSceneContent />
+        </Suspense>
+        <CameraRig onCursorUnlockChange={setCursorUnlocked} />
+        <EffectComposer multisampling={0}>
+          <Bloom mipmapBlur luminanceThreshold={0.96} intensity={0.18} />
+          <HueSaturation saturation={0.04} />
+          <BrightnessContrast brightness={0.01} contrast={0.08} />
+        </EffectComposer>
+      </Canvas>
+      {cursorUnlocked && gamePhase === "HUB_FOREST" && (
+        <div
+          style={{
+            position: "fixed",
+            bottom: 44,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 40,
+            padding: "5px 12px",
+            borderRadius: 999,
+            background: "rgba(9, 17, 30, 0.78)",
+            border: "1px solid rgba(148, 163, 184, 0.35)",
+            color: "#e2e8f0",
+            fontSize: 11,
+            fontWeight: 600,
+            pointerEvents: "none",
+            userSelect: "none",
+            backdropFilter: "blur(8px)",
+            whiteSpace: "nowrap",
+          }}
+        >
+          Cursor unlocked — press <kbd style={{ padding: "1px 5px", borderRadius: 4, background: "rgba(255,255,255,0.14)" }}>`</kbd> to rotate camera
+        </div>
+      )}
+    </>
   );
 }
