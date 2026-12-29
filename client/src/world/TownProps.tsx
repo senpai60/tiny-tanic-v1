@@ -40,10 +40,12 @@ interface TownPlacement {
 function updateWindowGlow(mats: THREE.MeshStandardMaterial[], delta: number): void {
   if (mats.length === 0) return;
   const tod = useBoatStore.getState().timeOfDay;
-  const target = tod === "day" ? 0.15 : 2.5;
+  const isDay = tod === "day";
+  const target = isDay ? 0.05 : 2.4;
   const a = 1 - Math.exp(-4.0 * Math.min(delta, 0.05));
   for (const m of mats) {
     m.emissiveIntensity += (target - m.emissiveIntensity) * a;
+    m.color.set(isDay ? "#6f8a9c" : "#ffffff");
   }
 }
 

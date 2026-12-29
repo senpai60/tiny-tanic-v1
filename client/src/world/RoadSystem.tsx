@@ -58,12 +58,14 @@ function createLaneOverlayTexture(kind: "asphalt_yellow" | "alpine_tarmac"): THR
     ctx.fillRect(w - 32, 0, 32, h);
 
     if (kind === "asphalt_yellow") {
-      // Softened painted white side lines with subtle weathered wear
-      ctx.fillStyle = "rgba(240, 242, 236, 0.78)";
-      for (let y = 0; y < h; y += 32) {
-        ctx.globalAlpha = 0.68 + (((y * 13) % 10) / 38);
-        ctx.fillRect(19, y, 6.2, 30);
-        ctx.fillRect(w - 25.2, y, 6.2, 30);
+      // Rough, faded painted white edge lines (hand-painted worn anime edges!)
+      for (let y = 0; y < h; y += 16) {
+        const wearL = 0.42 + (((y * 13) % 11) / 28);
+        const wearR = 0.40 + (((y * 19) % 11) / 28);
+        ctx.fillStyle = `rgba(232, 234, 224, ${Math.min(0.72, wearL).toFixed(2)})`;
+        ctx.fillRect(20 + ((y * 7) % 3) - 1, y, 5.2, 14);
+        ctx.fillStyle = `rgba(232, 234, 224, ${Math.min(0.72, wearR).toFixed(2)})`;
+        ctx.fillRect(w - 25.2 + ((y * 11) % 3) - 1, y, 5.2, 14);
       }
 
       // Muted painted ochre-gold centerlines (#d9aa43) — warm Ghibli feel, zero neon yellow!
@@ -122,13 +124,13 @@ function createChevronSignTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function buildRoadRibbon(road: RoadDef, mapData: ForestMapData): THREE.BufferGeometry {
+function buildRoadRibbon(road: RoadDef, mapData: ForestMapData, extraHalfWidth = 0): THREE.BufferGeometry {
   const pts = sampleRoadSpline(road, 3.0);
   const n = pts.length;
   const positions = new Float32Array(n * 2 * 3);
   const uvs = new Float32Array(n * 2 * 2);
   const indices: number[] = [];
-  const half = road.width / 2;
+  const half = road.width / 2 + extraHalfWidth;
   let dist = 0;
 
   for (let i = 0; i < n; i++) {
@@ -151,7 +153,7 @@ function buildRoadRibbon(road: RoadDef, mapData: ForestMapData): THREE.BufferGeo
     positions[vIdx + 5] = rz;
 
     const uIdx = i * 4;
-    const v = dist / 14;
+    const v = dist / 9.5; // Tighter tiling so brush streaks, wheel wear & cracks read clearly!
     uvs[uIdx] = 0;
     uvs[uIdx + 1] = v;
     uvs[uIdx + 2] = 1;
@@ -344,11 +346,18 @@ function RoadMesh({
   const matRef = useRef<THREE.MeshStandardMaterial>(null);
 
   const geo = useMemo(
-    () => buildRoadRibbon(road, mapData),
+    () => buildRoadRibbon(road, mapData, 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [road, terrainVersion]
+  );
+  // Subtle 0.35m dusty warm-beige dirt edge strip hugging both outer asphalt borders!
+  const shoulderGeo = useMemo(
+    () => buildRoadRibbon(road, mapData, 0.35),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [road, terrainVersion]
   );
   useEffect(() => () => geo.dispose(), [geo]);
+  useEffect(() => () => shoulderGeo.dispose(), [shoulderGeo]);
 
   const surface: RoadSurface = road.surface;
   const isGravel = surface === "gravel";
@@ -413,6 +422,17 @@ function RoadMesh({
 
   return (
     <group>
+      {!isGravel && (
+        <mesh geometry={shoulderGeo} position={[0, -0.015, 0]} receiveShadow>
+          <meshStandardMaterial
+            color="#a89b82"
+            roughness={0.95}
+            polygonOffset
+            polygonOffsetFactor={-1}
+            polygonOffsetUnits={-1}
+          />
+        </mesh>
+      )}
       <mesh geometry={geo} material={roadMat} receiveShadow />
       {!isGravel && (
         <mesh geometry={geo} receiveShadow>

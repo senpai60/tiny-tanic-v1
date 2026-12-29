@@ -38,16 +38,22 @@ function CameraRig() {
   const camYawRef = useRef(carPhysics.rotY);
   const camDistRef = useRef(6.8);
   const camFovRef = useRef(46);
-  const camModeRef = useRef<0 | 1 | 2>(0); // 0 = Close Chase, 1 = Far Chase, 2 = Hood
+  const camModeRef = useRef<0 | 1 | 2>(0); // 0 = Close Chase, 1 = Far Chase, 2 = RHD Cockpit Interior
   const wasInCarRef = useRef(false);
+  const apexYawRef = useRef(0);
+  const headLeanRef = useRef(0);
+  const glanceYawRef = useRef(0);
+  const glanceTargetRef = useRef(0);
+  const glanceIdleRef = useRef(0);
+  const glanceKeysRef = useRef({ left: false, right: false });
   const { camera, gl } = useThree();
   const desiredPosRef = useRef(new THREE.Vector3());
   const desiredLookRef = useRef(new THREE.Vector3());
   const lookTargetRef = useRef(new THREE.Vector3(0, 1.35, -0.3));
 
-  // Cycle Forza Horizon camera views with [C] key while driving
+  // Cycle Forza Horizon & RHD Cockpit camera views with [C] key; Q/E glance left/right in cockpit
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
         target instanceof HTMLInputElement ||
@@ -61,13 +67,25 @@ function CameraRig() {
         if (st.gamePhase === "HUB_FOREST" && st.hubMode !== "ROAMING") {
           camModeRef.current = ((camModeRef.current + 1) % 3) as 0 | 1 | 2;
         }
+      } else if (e.code === "KeyQ") {
+        glanceKeysRef.current.left = true;
+      } else if (e.code === "KeyE") {
+        glanceKeysRef.current.right = true;
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "KeyQ") glanceKeysRef.current.left = false;
+      else if (e.code === "KeyE") glanceKeysRef.current.right = false;
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   }, []);
 
-  // Smooth click/touch drag-to-orbit camera around the player in HUB_FOREST on-foot mode
+  // Smooth click/touch drag-to-orbit (on-foot) OR ±45° free cabin glance (RHD cockpit interior cam)
   useEffect(() => {
     const dom = gl.domElement;
     let dragging = false;
@@ -76,18 +94,30 @@ function CameraRig() {
 
     const onDown = (e: PointerEvent) => {
       const store = useBoatStore.getState();
-      if (useForestMapStore.getState().editorActive || store.photoMode || store.gamePhase !== "HUB_FOREST" || store.hubMode !== "ROAMING") return;
-      dragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
+      if (useForestMapStore.getState().editorActive || store.photoMode || store.gamePhase !== "HUB_FOREST") return;
+      if (store.hubMode === "ROAMING" || camModeRef.current === 2) {
+        dragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      }
     };
 
     const onMove = (e: PointerEvent) => {
       if (!dragging) return;
+      const store = useBoatStore.getState();
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
+      if (store.hubMode !== "ROAMING" && camModeRef.current === 2) {
+        glanceTargetRef.current = THREE.MathUtils.clamp(
+          glanceTargetRef.current - dx * 0.006,
+          -0.785,
+          0.785
+        );
+        glanceIdleRef.current = 0;
+        return;
+      }
       hubPlayerState.camYaw -= dx * 0.0065;
       hubPlayerState.camPitch = Math.max(
         0.22,
@@ -172,10 +202,10 @@ function CameraRig() {
         const targetDist = baseDist + speedNorm * (mode === 0 ? 0.95 : 1.25);
         camDistRef.current += (targetDist - camDistRef.current) * (1 - Math.exp(-3.4 * dt));
 
-        // Wide, calm Forza Horizon FOV sweep (54°–61° close chase, 52°–58° far)
+        // Wide, calm Forza Horizon FOV sweep (58° cockpit showing full wheel/dash/road, 54°–61° close chase, 52°–58° far)
         const targetFov =
           mode === 2
-            ? 58 + speedNorm * 6
+            ? 58
             : mode === 0
               ? 54 + speedNorm * 7
               : 52 + speedNorm * 6;
@@ -186,18 +216,52 @@ function CameraRig() {
         }
 
         if (mode === 2) {
-          // Hood / Bonnet Cam (panoramic windshield-edge road vista!)
-          desiredPos.set(
-            carPhysics.x - sinCar * 0.45,
-            carPhysics.y + 1.50,
-            carPhysics.z - cosCar * 0.45
-          );
-          desiredLook.set(
-            carPhysics.x - sinCar * 26,
-            carPhysics.y + 1.38 + Math.sin(carPhysics.pitch) * 14,
-            carPhysics.z - cosCar * 26
-          );
-        } else {
+          // Compute smooth look-to-apex & glance offsets ONLY here; HubCar applies camera position &
+          // quaternion in the EXACT SAME tick right after moving chassisRef -> ZERO 1-frame jitter!
+          carPhysics.interiorCamActive = true;
+
+          const steerNorm = THREE.MathUtils.clamp(carPhysics.steerAngle / 0.42, -1, 1);
+          const apexScale = Math.min(1, 0.42 + speedNorm * 0.72);
+          const targetApex =
+            steerNorm >= 0
+              ? steerNorm * 0.34 * apexScale // +19.5° left turn look-in
+              : steerNorm * 0.24 * apexScale; // -13.8° right turn look-in
+          apexYawRef.current = THREE.MathUtils.damp(apexYawRef.current, targetApex, 3.8, dt);
+
+          const targetLean = steerNorm >= 0 ? -steerNorm * 0.06 * apexScale : -steerNorm * 0.03 * apexScale;
+          headLeanRef.current = THREE.MathUtils.damp(headLeanRef.current, targetLean, 4.0, dt);
+
+          if (glanceKeysRef.current.left || glanceKeysRef.current.right) {
+            const gDir = (glanceKeysRef.current.left ? 1 : 0) - (glanceKeysRef.current.right ? 1 : 0);
+            glanceTargetRef.current = THREE.MathUtils.clamp(
+              glanceTargetRef.current + gDir * 1.35 * dt,
+              -0.785,
+              0.785
+            );
+            glanceIdleRef.current = 0;
+          } else {
+            glanceIdleRef.current += dt;
+            if (glanceIdleRef.current > 1.5) {
+              glanceTargetRef.current = THREE.MathUtils.damp(glanceTargetRef.current, 0, 2.8, dt);
+            }
+          }
+          glanceYawRef.current = THREE.MathUtils.damp(glanceYawRef.current, glanceTargetRef.current, 6.0, dt);
+
+          carPhysics.cockpitApexYaw = apexYawRef.current;
+          carPhysics.cockpitGlanceYaw = glanceYawRef.current;
+          carPhysics.cockpitHeadLean = headLeanRef.current;
+          return;
+        }
+
+        carPhysics.interiorCamActive = false;
+        carPhysics.cockpitApexYaw = 0;
+        carPhysics.cockpitGlanceYaw = 0;
+        carPhysics.cockpitHeadLean = 0;
+        apexYawRef.current = 0;
+        glanceTargetRef.current = 0;
+        glanceYawRef.current = 0;
+
+        {
           // Signature low, wide-stance Forza Horizon chase angle (bumper/plate + sweeping road ahead!)
           const camH = mode === 0 ? 1.92 : 2.75;
           const dist = camDistRef.current;
@@ -218,7 +282,7 @@ function CameraRig() {
         if (desiredPos.y < minDesiredY) desiredPos.y = minDesiredY;
 
         // Slow, weighty chase-cam pacing so you can soak in every bend & vista
-        const lerpRate = mode === 2 ? 1 - Math.exp(-16 * dt) : 1 - Math.exp(-6.2 * dt);
+        const lerpRate = 1 - Math.exp(-6.2 * dt);
         cam.position.lerp(desiredPos, lerpRate);
         const minLiveY = getSurfaceHeight(cam.position.x, cam.position.z, mapData) + 1.05;
         if (cam.position.y < minLiveY) cam.position.y = minLiveY;
@@ -227,6 +291,7 @@ function CameraRig() {
         return;
       }
 
+      carPhysics.interiorCamActive = false;
       wasInCarRef.current = false;
       if (persp.isPerspectiveCamera && Math.abs(persp.fov - 46) > 0.1) {
         camFovRef.current += (46 - camFovRef.current) * (1 - Math.exp(-5 * dt));

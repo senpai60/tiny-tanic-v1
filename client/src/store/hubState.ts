@@ -16,6 +16,10 @@ export interface CarPhysicsState {
   speed: number;
   steerAngle: number;
   wheelSpin: number;
+  interiorCamActive: boolean;
+  cockpitApexYaw: number;
+  cockpitGlanceYaw: number;
+  cockpitHeadLean: number;
 }
 
 export interface RemoteCarState {
@@ -49,6 +53,10 @@ export const carPhysics: CarPhysicsState = {
   speed: 0,
   steerAngle: 0,
   wheelSpin: 0,
+  interiorCamActive: false,
+  cockpitApexYaw: 0,
+  cockpitGlanceYaw: 0,
+  cockpitHeadLean: 0,
 };
 
 export const remoteCarRef: RemoteCarState = {

@@ -124,6 +124,9 @@ function RoofNameplate({
 
 function applySuvRigFrame(
   wheels: Record<"fl" | "fr" | "rl" | "rr", THREE.Object3D | null>,
+  steeringWheel: THREE.Object3D | null,
+  outlineMeshes: THREE.Mesh[],
+  glassMats: THREE.MeshStandardMaterial[],
   headMats: THREE.MeshStandardMaterial[],
   tailMats: THREE.MeshStandardMaterial[],
   bodyMats: THREE.MeshStandardMaterial[],
@@ -132,6 +135,7 @@ function applySuvRigFrame(
   braking: boolean,
   isDay: boolean,
   isRaining: boolean,
+  interiorActive: boolean,
   dt: number
 ): void {
   const { fl, fr, rl, rr } = wheels;
@@ -145,6 +149,27 @@ function applySuvRigFrame(
   }
   if (rl) rl.rotation.x = spin;
   if (rr) rr.rotation.x = spin;
+
+  // Smoothly rotate rigged RHD Steering_Wheel (~190 deg lock-to-lock around its tilted local Z column axis!)
+  if (steeringWheel) {
+    const steerNorm = Math.max(-1, Math.min(1, steer / 0.42));
+    const targetSW = -steerNorm * 3.32;
+    steeringWheel.rotation.z = THREE.MathUtils.damp(steeringWheel.rotation.z, targetSW, 10, dt);
+  }
+
+  // Hide exterior BackSide ink outline while inside the cabin so zero dark edges clip inward
+  for (const h of outlineMeshes) {
+    h.visible = !interiorActive;
+  }
+
+  // Crystal-clear windshield in RHD interior mode vs darker reflective slate-blue exterior glass
+  for (const gm of glassMats) {
+    const targetOp = interiorActive ? 0.06 : 0.86;
+    gm.opacity = targetOp;
+    gm.side = interiorActive ? THREE.FrontSide : THREE.DoubleSide;
+    gm.color.set(interiorActive ? "#b8dcf2" : "#1d303d");
+    gm.envMapIntensity = interiorActive ? 0.15 : 1.35;
+  }
 
   const targetHead = isDay ? 1.0 : 4.5;
   const hLerp = 1 - Math.exp(-6 * dt);
@@ -254,10 +279,13 @@ function HeroSUVBody({
     const headlightMats: THREE.MeshStandardMaterial[] = [];
     const taillightMats: THREE.MeshStandardMaterial[] = [];
     const bodyMats: THREE.MeshStandardMaterial[] = [];
+    const glassMats: THREE.MeshStandardMaterial[] = [];
+    const outlineMeshes: THREE.Mesh[] = [];
     const disposableMats: THREE.Material[] = [];
     const outlineMat = createInkOutlineMaterial(0.013);
     disposableMats.push(outlineMat);
     const outlineTargets: THREE.Mesh[] = [];
+    let steeringWheel: THREE.Object3D | null = null;
 
     clone.traverse((obj) => {
       if (obj.name === "Wheel_FL") {
@@ -270,6 +298,10 @@ function HeroSUVBody({
         wheels.rl = obj;
       } else if (obj.name === "Wheel_RR") {
         wheels.rr = obj;
+      } else if (obj.name === "Steering_Wheel") {
+        // XYZ intrinsic order: R_x(tilt) * R_z(spin) spins rim cleanly in its own XY plane with zero wobble!
+        obj.rotation.order = "XYZ";
+        steeringWheel = obj;
       }
 
       if (obj instanceof THREE.Mesh) {
@@ -287,11 +319,13 @@ function HeroSUVBody({
               std.envMapIntensity = 0.72;
               bodyMats.push(std);
             } else if (std.name === "Mat_Car_Glass" || std.name.toLowerCase().includes("glass")) {
+              std.color.set("#1d303d");
               std.transparent = true;
-              std.opacity = 0.78;
-              std.roughness = 0.12;
-              std.metalness = 0.25;
-              std.envMapIntensity = 1.2;
+              std.opacity = 0.86;
+              std.roughness = 0.1;
+              std.metalness = 0.3;
+              std.envMapIntensity = 1.35;
+              glassMats.push(std);
             }
           }
           return mat;
@@ -301,16 +335,16 @@ function HeroSUVBody({
         const isGlass = clonedList.some((m) =>
           m.name.toLowerCase().includes("glass")
         );
+        const isInterior = obj.name.startsWith("Interior_") || obj.name === "Steering_Wheel";
         const isLightOrPlate = clonedList.some((m) => {
           const ln = m.name.toLowerCase();
           return ln.includes("light") || ln.includes("plate") || ln.includes("headrest");
         });
-        obj.castShadow = !isGlass;
+        obj.castShadow = !isGlass && !isInterior;
         obj.receiveShadow = true;
         obj.frustumCulled = true;
 
-        // Add subtle hand-inked Ghibli silhouette linework to opaque body/roof/gear meshes
-        if (!isGlass && !isLightOrPlate && obj.name.startsWith("SUV_Body")) {
+        if (!isGlass && !isInterior && !isLightOrPlate && obj.name.startsWith("SUV_Body")) {
           outlineTargets.push(obj);
         }
       }
@@ -322,9 +356,20 @@ function HeroSUVBody({
       hull.receiveShadow = false;
       hull.renderOrder = 0;
       target.add(hull);
+      outlineMeshes.push(hull);
     }
 
-    return { scene: clone, wheels, headlightMats, taillightMats, bodyMats, disposableMats };
+    return {
+      scene: clone,
+      wheels,
+      steeringWheel,
+      outlineMeshes,
+      glassMats,
+      headlightMats,
+      taillightMats,
+      bodyMats,
+      disposableMats,
+    };
   }, [gltf.scene]);
 
   const wheelObjsRef = useRef<Record<"fl" | "fr" | "rl" | "rr", THREE.Object3D | null>>({
@@ -333,17 +378,26 @@ function HeroSUVBody({
     rl: null,
     rr: null,
   });
+  const steeringWheelRef = useRef<THREE.Object3D | null>(null);
+  const outlineMeshesRef = useRef<THREE.Mesh[]>([]);
+  const glassMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
   const headlightMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
   const taillightMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
   const bodyMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
 
   useEffect(() => {
     wheelObjsRef.current = rig.wheels;
+    steeringWheelRef.current = rig.steeringWheel;
+    outlineMeshesRef.current = rig.outlineMeshes;
+    glassMatsRef.current = rig.glassMats;
     headlightMatsRef.current = rig.headlightMats;
     taillightMatsRef.current = rig.taillightMats;
     bodyMatsRef.current = rig.bodyMats;
     return () => {
       wheelObjsRef.current = { fl: null, fr: null, rl: null, rr: null };
+      steeringWheelRef.current = null;
+      outlineMeshesRef.current = [];
+      glassMatsRef.current = [];
       headlightMatsRef.current = [];
       taillightMatsRef.current = [];
       bodyMatsRef.current = [];
@@ -356,6 +410,9 @@ function HeroSUVBody({
     const st = useBoatStore.getState();
     applySuvRigFrame(
       wheelObjsRef.current,
+      steeringWheelRef.current,
+      outlineMeshesRef.current,
+      glassMatsRef.current,
       headlightMatsRef.current,
       taillightMatsRef.current,
       bodyMatsRef.current,
@@ -364,6 +421,7 @@ function HeroSUVBody({
       brakingRef.current,
       st.timeOfDay === "day",
       st.isRaining,
+      carPhysics.interiorCamActive,
       dt
     );
   });
@@ -399,10 +457,17 @@ export default function HubCar() {
   const pitchRef = useRef(0);
   const rollRef = useRef(0);
   const prevSpeedRef = useRef(0);
+  const smoothedAccelRef = useRef(0);
+  const steerInputSmoothRef = useRef(0);
+  const yawRateRef = useRef(0);
   const lastEmitRef = useRef(0);
   const throttleSmoothRef = useRef(0);
   const lastGearRef = useRef(1);
   const shiftDipRef = useRef(0);
+  const eyeWorldRef = useRef(new THREE.Vector3());
+  const chassisQuatRef = useRef(new THREE.Quaternion());
+  const headOffsetQuatRef = useRef(new THREE.Quaternion());
+  const headEulerRef = useRef(new THREE.Euler(0, 0, 0, "YXZ"));
 
   const carState = useMultiplayerStore((state) => state.carState);
   const players = useMultiplayerStore((state) => state.players);
@@ -424,7 +489,7 @@ export default function HubCar() {
       ? (selfId && players[selfId]?.color) || "#e76f51"
       : null);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const store = useBoatStore.getState();
     const mp = useMultiplayerStore.getState();
@@ -480,11 +545,25 @@ export default function HubCar() {
       );
 
       const speedAbs = Math.abs(carPhysics.speed);
-      const lowSpeedRamp = Math.min(1, speedAbs / 2.8);
-      const highSpeedCalm = 1.0 - Math.min(1, speedAbs / MAX_CAR_SPEED) * 0.34;
+      const lowSpeedRamp = Math.min(1, speedAbs / 3.4);
+      const highSpeedCalm = 1.0 - Math.min(1, speedAbs / MAX_CAR_SPEED) * 0.36;
       const dirSign = carPhysics.speed >= -0.05 ? 1 : -1;
-      carPhysics.rotY += -steer * CAR_TURN_RATE * lowSpeedRamp * highSpeedCalm * dirSign * dt;
-      carPhysics.steerAngle = damp(carPhysics.steerAngle, -steer * 0.42 * highSpeedCalm, 11, dt);
+
+      // Real-car illusion: progressive steering-rack turn-in + self-centering return + yaw angular inertia!
+      const isSteering = Math.abs(steer) > 0.01;
+      const rackRate = isSteering ? 4.6 : 3.8;
+      steerInputSmoothRef.current = damp(steerInputSmoothRef.current, -steer, rackRate, dt);
+      const targetYawRate =
+        steerInputSmoothRef.current * CAR_TURN_RATE * lowSpeedRamp * highSpeedCalm * dirSign;
+      yawRateRef.current = damp(yawRateRef.current, targetYawRate, 4.2, dt);
+
+      carPhysics.rotY += yawRateRef.current * dt;
+      carPhysics.steerAngle = damp(
+        carPhysics.steerAngle,
+        steerInputSmoothRef.current * 0.42 * highSpeedCalm,
+        9.0,
+        dt
+      );
 
       carPhysics.x = Math.max(-boundX, Math.min(boundX, carPhysics.x - Math.sin(carPhysics.rotY) * carPhysics.speed * dt));
       carPhysics.z = Math.max(-boundZ, Math.min(boundZ, carPhysics.z - Math.cos(carPhysics.rotY) * carPhysics.speed * dt));
@@ -502,9 +581,10 @@ export default function HubCar() {
       const targetSlopePitch = Math.atan2((hFL + hFR - hRL - hRR) / 2, hl * 2);
       const targetSlopeRoll = Math.atan2((hFL + hRL - hFR - hRR) / 2, hw * 2);
 
-      carPhysics.y = damp(carPhysics.y, targetY, 14, dt);
-      carPhysics.pitch = damp(carPhysics.pitch, targetSlopePitch, 10, dt);
-      carPhysics.roll = damp(carPhysics.roll, targetSlopeRoll, 10, dt);
+      // Soft coil-spring SUV damping so road seams & hills absorb smoothly without jitter
+      carPhysics.y = damp(carPhysics.y, targetY, 9.0, dt);
+      carPhysics.pitch = damp(carPhysics.pitch, targetSlopePitch, 5.5, dt);
+      carPhysics.roll = damp(carPhysics.roll, targetSlopeRoll, 5.5, dt);
 
       remoteCarRef.x = carPhysics.x;
       remoteCarRef.y = carPhysics.y;
@@ -542,9 +622,11 @@ export default function HubCar() {
       carPhysics.speed += (remoteCarRef.speed - carPhysics.speed) * a;
       carPhysics.steerAngle = damp(carPhysics.steerAngle, remoteCarRef.steerAngle, 10, dt);
     } else {
+      steerInputSmoothRef.current = damp(steerInputSmoothRef.current, 0, 5.0, dt);
+      yawRateRef.current = damp(yawRateRef.current, 0, 5.0, dt);
       carPhysics.speed = damp(carPhysics.speed, 0, CAR_DRAG * 1.4, dt);
-      carPhysics.steerAngle = damp(carPhysics.steerAngle, 0, 8, dt);
-      carPhysics.y = damp(carPhysics.y, getSurfaceHeight(carPhysics.x, carPhysics.z, mapData), 10, dt);
+      carPhysics.steerAngle = damp(carPhysics.steerAngle, 0, 6.0, dt);
+      carPhysics.y = damp(carPhysics.y, getSurfaceHeight(carPhysics.x, carPhysics.z, mapData), 8.0, dt);
     }
 
     // Because hero_suv.glb is rotated Math.PI on Y, forward travel (+Z in GLB local) rolls by +rotation.x
@@ -553,13 +635,17 @@ export default function HubCar() {
     wheelSteerRef.current = carPhysics.steerAngle;
     brakingRef.current = (isLocalDriver && throttle < 0) || carPhysics.speed < -0.15;
 
-    const accel = (carPhysics.speed - prevSpeedRef.current) / Math.max(dt, 0.001);
+    // Heavily filtered acceleration so frame-time fluctuations never cause chassis shake
+    const rawAccel = Math.max(-12, Math.min(12, (carPhysics.speed - prevSpeedRef.current) / Math.max(dt, 0.008)));
     prevSpeedRef.current = carPhysics.speed;
-    const suspPitch = Math.max(-0.045, Math.min(0.045, accel * 0.0032));
+    smoothedAccelRef.current = damp(smoothedAccelRef.current, rawAccel, 5.0, dt);
+
+    const suspPitch = Math.max(-0.036, Math.min(0.036, smoothedAccelRef.current * 0.0032));
     const speedNorm = Math.min(1, Math.abs(carPhysics.speed) / MAX_CAR_SPEED);
-    const suspRoll = -carPhysics.steerAngle * 0.14 * speedNorm;
-    pitchRef.current = damp(pitchRef.current, suspPitch, 7, dt);
-    rollRef.current = damp(rollRef.current, suspRoll, 7, dt);
+    // Natural outer body-roll lean driven by yaw inertia (feels weighty & planted!)
+    const suspRoll = -yawRateRef.current * 0.055 * (0.4 + speedNorm * 0.6);
+    pitchRef.current = damp(pitchRef.current, suspPitch, 4.5, dt);
+    rollRef.current = damp(rollRef.current, suspRoll, 4.2, dt);
 
     if (chassisRef.current) {
       chassisRef.current.rotation.x = carPhysics.pitch + pitchRef.current;
@@ -569,6 +655,38 @@ export default function HubCar() {
     if (carRef.current) {
       carRef.current.position.set(carPhysics.x, carPhysics.y, carPhysics.z);
       carRef.current.rotation.y = carPhysics.rotY;
+    }
+
+    // SAME-TICK LOCKED RHD COCKPIT CAMERA: zero 1-frame vibration relative to dash & Steering_Wheel!
+    // Moved back (lz = +0.28, ly = 1.33, pitch = -0.15 rad, FOV = 58°) so the steering wheel,
+    // 4-gauge cluster, walnut trim, retro radio, mini pine tree, wipers & yellow hood all read cleanly!
+    if (
+      carPhysics.interiorCamActive &&
+      store.gamePhase === "HUB_FOREST" &&
+      store.hubMode !== "ROAMING" &&
+      !store.photoMode &&
+      !useForestMapStore.getState().editorActive &&
+      carRef.current &&
+      chassisRef.current
+    ) {
+      carRef.current.updateMatrixWorld(true);
+      const eye = eyeWorldRef.current;
+      eye.set(0.36 + carPhysics.cockpitHeadLean, 1.34, 0.28);
+      chassisRef.current.localToWorld(eye);
+
+      const qChassis = chassisQuatRef.current;
+      chassisRef.current.getWorldQuaternion(qChassis);
+
+      headEulerRef.current.set(
+        -0.145,
+        carPhysics.cockpitApexYaw + carPhysics.cockpitGlanceYaw,
+        0,
+        "YXZ"
+      );
+      headOffsetQuatRef.current.setFromEuler(headEulerRef.current);
+
+      state.camera.position.copy(eye);
+      state.camera.quaternion.copy(qChassis).multiply(headOffsetQuatRef.current);
     }
   });
 

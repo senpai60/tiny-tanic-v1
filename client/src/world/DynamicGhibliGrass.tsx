@@ -500,17 +500,17 @@ export default function DynamicGhibliGrass() {
             vec2 maskUv = clamp((worldXZ + uWorldHalf) / uWorldSize, 0.0, 1.0);
             vec4 maskData = texture2D(uMaskTex, maskUv);
 
-            // Denser along roadsides & visible across open meadow / shadow borders
+            // Densest along roadsides & around meadows (peeks clearly above 0.40-0.85m grass!)
             float nearRoad = maskData.g;
-            float keepProb = mix(0.68, 1.0, nearRoad);
-            float show = step(aRand.z, keepProb) * smoothstep(0.58, 0.90, maskData.r);
+            float keepProb = mix(0.76, 1.0, nearRoad);
+            float show = step(aRand.z, keepProb) * smoothstep(0.55, 0.88, maskData.r);
 
             float distFromCenter = length(worldXZ - uCenter.xz);
             float distFade = 1.0 - smoothstep(32.0, 47.0, distFromCenter);
 
-            // Flower-head quads sit clearly at 0.55m -> 0.90m peeking above knee-high grass!
-            float s = mix(0.76, 1.02, aRand.y) * show * distFade;
-            float groundY = sampleTerrainHeight(worldXZ) + 0.04;
+            // Flower heads sit clearly at 0.55m -> 0.90m (well above knee-high grass tips!)
+            float s = mix(0.84, 1.12, aRand.y) * show * distFade;
+            float groundY = sampleTerrainHeight(worldXZ) + 0.08;
 
             float cy = cos(aRand.x);
             float sy = sin(aRand.x);
@@ -534,7 +534,8 @@ export default function DynamicGhibliGrass() {
             rotLocal.xz += pushDir * pushMask * 0.55 * uv.y * s;
 
             vec3 finalWorld = vec3(worldXZ.x + rotLocal.x, groundY + rotLocal.y, worldXZ.y + rotLocal.z);
-            gl_Position = projectionMatrix * viewMatrix * vec4(finalWorld, 1.0);
+            vec4 mvPosition = viewMatrix * vec4(finalWorld, 1.0);
+            gl_Position = projectionMatrix * mvPosition;
             vUv = uv;
             #include <fog_vertex>
           }
