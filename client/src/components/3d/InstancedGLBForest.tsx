@@ -1,12 +1,16 @@
 import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import { useGLTF } from "@react-three/drei";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { IS_MOBILE_GPU } from "../../utils/device";
 
-const TREE_MODEL_PATH = "/models/pine_tree.glb";
-const SAKURA_MODEL_PATH = "/models/sakura_tree.glb";
-const TARGET_TREE_HEIGHT = 12.0;
+export const TREE_PINE_PATH = "/models/tree_pine.glb";
+export const TREE_SAKURA_PATH = "/models/tree_sakura.glb";
+export const BUSH_MODEL_PATH = "/models/bush_stylized.glb";
+export const ROCK_MODEL_PATH = "/models/rock_mossy.glb";
+export const GRASS_PLAIN_PATH = "/models/grass_plain.glb";
+export const GRASS_CLUMP_PATH = "/models/grass_clump.glb";
 
 export interface TreeInstanceItem {
   x: number;
@@ -46,13 +50,10 @@ function isFoliageMaterial(mat: THREE.Material, meshName: string): boolean {
     label.includes("needle") ||
     label.includes("foliage") ||
     label.includes("branch") ||
-    label.includes("pine") ||
-    label.includes("frond") ||
-    label.includes("sakura") ||
     label.includes("blossom") ||
     label.includes("petal") ||
-    label.includes("flower") ||
-    label.includes("cherry")
+    label.includes("bush") ||
+    label.includes("grass")
   ) {
     return true;
   }
@@ -61,9 +62,12 @@ function isFoliageMaterial(mat: THREE.Material, meshName: string): boolean {
   );
 }
 
+const SHARED_WIND_TIME = { value: 0 };
+
 function cloneAndFixMaterial(
   src: THREE.Material,
-  meshName: string
+  meshName: string,
+  enableWindSway: boolean
 ): { mat: THREE.Material; isFoliage: boolean } {
   const cloned = src.clone();
   const foliage = isFoliageMaterial(cloned, meshName);
@@ -71,16 +75,33 @@ function cloneAndFixMaterial(
 
   if (std.isMeshStandardMaterial) {
     if (foliage) {
-      // Lower alphaTest keeps distant mipmapped pine needles & sakura blossoms lush and full!
-      std.alphaTest = 0.24;
-      std.transparent = false;
-      std.depthWrite = true;
+      if (std.map || std.alphaMap || std.transparent || std.alphaTest > 0) {
+        std.alphaTest = 0.28;
+        std.transparent = false;
+        std.depthWrite = true;
+      }
       std.side = THREE.DoubleSide;
-      std.roughness = 0.85;
+      std.roughness = Math.max(0.8, std.roughness ?? 0.85);
       std.envMapIntensity = 0.6;
     } else {
       std.roughness = Math.max(0.85, std.roughness ?? 0.9);
-      std.envMapIntensity = 0.45;
+      std.envMapIntensity = 0.5;
+    }
+
+    if (enableWindSway) {
+      std.onBeforeCompile = (shader) => {
+        shader.uniforms.uWindTime = SHARED_WIND_TIME;
+        shader.vertexShader =
+          `uniform float uWindTime;\n` +
+          shader.vertexShader.replace(
+            "#include <begin_vertex>",
+            `#include <begin_vertex>
+            float hMask = clamp(position.y * 2.2, 0.0, 1.0);
+            float phase = uWindTime * 2.1 + instanceMatrix[3][0] * 0.23 + instanceMatrix[3][2] * 0.19;
+            transformed.x += sin(phase) * 0.08 * hMask;
+            transformed.z += cos(phase * 0.85) * 0.05 * hMask;`
+          );
+      };
     }
     std.needsUpdate = true;
   }
@@ -88,27 +109,27 @@ function cloneAndFixMaterial(
   return { mat: cloned, isFoliage: foliage };
 }
 
-function InstancedPineInner({
+function InstancedGLBInner({
   instances,
-  modelPath = TREE_MODEL_PATH,
-  targetHeight = TARGET_TREE_HEIGHT,
-  palette = "pine",
+  modelPath,
+  targetHeight,
   castShadow = !IS_MOBILE_GPU,
   receiveShadow = true,
   baseScale = 1,
+  windSway = false,
 }: {
   instances: TreeInstanceItem[];
-  modelPath?: string;
+  modelPath: string;
   targetHeight?: number;
-  palette?: "pine" | "sakura";
   castShadow?: boolean;
   receiveShadow?: boolean;
   baseScale?: number;
+  windSway?: boolean;
 }) {
   const gltf = useGLTF(modelPath, true);
   const meshRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
 
-  // Extract all sub-meshes once, baking local-to-root world transform + height normalization
+  // Extract EVERY child mesh primitive once, baking local-to-root world transform + optional height normalization
   const parts = useMemo<ExtractedSubMesh[]>(() => {
     const root = gltf.scene;
     root.updateMatrixWorld(true);
@@ -120,9 +141,8 @@ function InstancedPineInner({
     bounds.getCenter(center);
 
     const height = Math.max(0.01, size.y);
-    const normScale = targetHeight / height;
+    const normScale = targetHeight ? targetHeight / height : 1;
 
-    // Ground trunk bottom strictly at y = 0, centered on X/Z
     const normMatrix = new THREE.Matrix4().compose(
       new THREE.Vector3(
         -center.x * normScale,
@@ -150,7 +170,11 @@ function InstancedPineInner({
       bakedGeom.applyMatrix4(combined);
       bakedGeom.computeBoundingSphere();
 
-      const { mat, isFoliage } = cloneAndFixMaterial(baseMat, obj.name);
+      const { mat, isFoliage } = cloneAndFixMaterial(
+        baseMat,
+        obj.name,
+        windSway
+      );
       extracted.push({
         key: `${obj.uuid}-${idx++}`,
         geometry: bakedGeom,
@@ -160,7 +184,7 @@ function InstancedPineInner({
     });
 
     return extracted;
-  }, [gltf.scene, targetHeight]);
+  }, [gltf.scene, targetHeight, windSway]);
 
   useEffect(() => {
     return () => {
@@ -171,12 +195,17 @@ function InstancedPineInner({
     };
   }, [parts]);
 
+  useFrame((state) => {
+    if (windSway) {
+      SHARED_WIND_TIME.value = state.clock.elapsedTime;
+    }
+  });
+
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
     const count = instances.length;
 
-    parts.forEach((part, pi) => {
+    parts.forEach((_, pi) => {
       const im = meshRefs.current[pi];
       if (!im) return;
 
@@ -188,28 +217,12 @@ function InstancedPineInner({
         dummy.scale.setScalar(s);
         dummy.updateMatrix();
         im.setMatrixAt(i, dummy.matrix);
-
-        const t = it.tint ?? (Math.sin(i * 17.3) * 0.5 + 0.5);
-        if (part.isFoliage) {
-          if (palette === "sakura") {
-            // Preserve the GLB's own blossom texture with gentle warm blush variation
-            color.setHSL(0.95 + (t - 0.5) * 0.04, 0.08 + t * 0.08, 0.94 + (t - 0.5) * 0.1);
-          } else {
-            // Natural realistic deep evergreen pine needles catching warm sunset light
-            color.setHSL(0.31 + (t - 0.5) * 0.05, 0.14 + t * 0.1, 0.84 + (t - 0.5) * 0.22);
-          }
-        } else {
-          // Realistic warm cedar/cherry bark shade variance
-          color.setHSL(0.06, 0.08, 0.88 + (t - 0.5) * 0.14);
-        }
-        im.setColorAt(i, color);
       }
 
       im.instanceMatrix.needsUpdate = true;
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.computeBoundingSphere();
     });
-  }, [parts, instances, baseScale, palette]);
+  }, [parts, instances, baseScale]);
 
   if (instances.length === 0 || parts.length === 0) return null;
 
@@ -232,17 +245,17 @@ function InstancedPineInner({
 }
 
 /**
- * Ultra-optimized shared InstancedMesh forest renderer for /models/pine_tree.glb
- * and /models/sakura_tree.glb. Renders only ~2 draw calls total per model!
+ * Shared multi-material InstancedMesh renderer for Draco-compressed Ghibli GLBs
+ * (trees, bushes, rocks, and wind-swaying grass).
  */
 export default function InstancedGLBForest({
   instances,
-  modelPath = TREE_MODEL_PATH,
-  targetHeight = TARGET_TREE_HEIGHT,
-  palette = "pine",
+  modelPath = TREE_PINE_PATH,
+  targetHeight,
   castShadow = !IS_MOBILE_GPU,
   receiveShadow = true,
   baseScale = 1,
+  windSway = false,
 }: {
   instances: TreeInstanceItem[];
   modelPath?: string;
@@ -251,23 +264,28 @@ export default function InstancedGLBForest({
   castShadow?: boolean;
   receiveShadow?: boolean;
   baseScale?: number;
+  windSway?: boolean;
 }) {
   return (
     <ModelErrorBoundary>
       <Suspense fallback={null}>
-        <InstancedPineInner
+        <InstancedGLBInner
           instances={instances}
           modelPath={modelPath}
           targetHeight={targetHeight}
-          palette={palette}
           castShadow={castShadow}
           receiveShadow={receiveShadow}
           baseScale={baseScale}
+          windSway={windSway}
         />
       </Suspense>
     </ModelErrorBoundary>
   );
 }
 
-useGLTF.preload(TREE_MODEL_PATH, true);
-useGLTF.preload(SAKURA_MODEL_PATH, true);
+useGLTF.preload(TREE_PINE_PATH, true);
+useGLTF.preload(TREE_SAKURA_PATH, true);
+useGLTF.preload(BUSH_MODEL_PATH, true);
+useGLTF.preload(ROCK_MODEL_PATH, true);
+useGLTF.preload(GRASS_PLAIN_PATH, true);
+useGLTF.preload(GRASS_CLUMP_PATH, true);

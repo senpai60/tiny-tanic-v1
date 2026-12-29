@@ -29,7 +29,6 @@ import { useBuilderToolStore } from "../../../store/builderToolState";
 import {
   brightenWoodTint,
   useWoodPBR,
-  WOOD_NORMAL_SCALE,
 } from "../../../hooks/usePBRTextures";
 import TrollingMotor from "./TrollingMotor";
 
@@ -146,9 +145,6 @@ function BarrelVaultRoof({ vault }: { vault: RoofVault }) {
         <meshStandardMaterial
           color="#a88874"
           map={roofWood.map}
-          normalMap={roofWood.normalMap}
-          normalScale={WOOD_NORMAL_SCALE}
-          roughnessMap={roofWood.roughnessMap}
           roughness={0.85}
         />
       </mesh>
@@ -417,9 +413,6 @@ function WallSpanMesh({
         <meshStandardMaterial
           color={tintedWood}
           map={woodPBR.map}
-          normalMap={woodPBR.normalMap}
-          normalScale={WOOD_NORMAL_SCALE}
-          roughnessMap={woodPBR.roughnessMap}
           roughness={0.85}
         />
       </mesh>
@@ -1135,9 +1128,6 @@ export default function BlueprintBoat({
                 ref={floorMatRef}
                 color={tintedWood}
                 map={woodPBR.map}
-                normalMap={woodPBR.normalMap}
-                normalScale={WOOD_NORMAL_SCALE}
-                roughnessMap={woodPBR.roughnessMap}
                 roughness={0.85}
               />
             </mesh>
@@ -1150,9 +1140,6 @@ export default function BlueprintBoat({
                 <meshStandardMaterial
                   color="#a88874"
                   map={woodPBR.map}
-                  normalMap={woodPBR.normalMap}
-                  normalScale={WOOD_NORMAL_SCALE}
-                  roughnessMap={woodPBR.roughnessMap}
                   roughness={0.85}
                 />
               </mesh>

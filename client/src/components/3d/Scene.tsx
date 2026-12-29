@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef } from "react";
 import { OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
+import { Bloom, BrightnessContrast, EffectComposer, HueSaturation } from "@react-three/postprocessing";
 import type { ComponentRef } from "react";
 import * as THREE from "three";
 import { boatPhysics } from "../../store/boatInput";
@@ -325,17 +325,23 @@ export default function Scene() {
         antialias: true,
         preserveDrawingBuffer: true,
         toneMapping: THREE.ACESFilmicToneMapping,
-        toneMappingExposure: 1.05,
+        toneMappingExposure: 1.06,
+        outputColorSpace: THREE.SRGBColorSpace,
       }}
-      camera={{ position: [0, 4.6, 32], fov: 46 }}
+      onCreated={({ gl }) => {
+        gl.shadowMap.enabled = true;
+        gl.shadowMap.type = THREE.PCFSoftShadowMap;
+      }}
+      camera={{ position: [0, 4.6, 32], fov: 46, near: 0.25, far: 1800 }}
     >
       <Suspense fallback={null}>
         <ActiveSceneContent />
       </Suspense>
       <CameraRig />
       <EffectComposer multisampling={0}>
-        <Bloom mipmapBlur luminanceThreshold={1.08} intensity={0.42} />
-        <Vignette eskil={false} offset={0.22} darkness={0.22} />
+        <Bloom mipmapBlur luminanceThreshold={0.98} intensity={0.28} />
+        <HueSaturation saturation={0.12} />
+        <BrightnessContrast contrast={0.05} />
       </EffectComposer>
     </Canvas>
   );

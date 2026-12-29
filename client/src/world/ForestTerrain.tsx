@@ -3,9 +3,6 @@ import { useFrame } from "@react-three/fiber";
 import type { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import {
-  GROUND_NORMAL_SCALE,
-  ROCK_NORMAL_SCALE,
-  SAND_NORMAL_SCALE,
   useGroundPBR,
   useRockPBR,
   useSandPBR,
@@ -15,11 +12,11 @@ import { useForestMapStore } from "../store/useForestMapStore";
 import { getTerrainDims } from "./terrainUtils";
 
 /**
- * 3-Material 1K PBR rectangular heightmap terrain:
- *   - Group 0: ground_* (lush mossy emerald hills & meadows)
- *   - Group 1: rock_*   (steep coastal & Cloudpeak alpine cliffs, normal.y < 0.78)
- *   - Group 2: sand_*   (coastal sandy beaches, Harbor Cove shoreline & riverbeds, y < 2.2)
- * Wet-rain roughness floor clamped >= 0.48 (zero harsh glare streaks).
+ * 3-Material painted anime .webp heightmap terrain:
+ *   - Group 0: grass_painted_diff + grass_painted_rough (hills & meadows)
+ *   - Group 1: rock_anime_diff (cliffs, normal.y < 0.78)
+ *   - Group 2: sand_anime_diff (beaches, harbor shore & riverbeds, y < 2.2)
+ * Zero normal maps, crisp mobile/iPhone WebGL performance.
  */
 export default function ForestTerrain({
   onPointerDown,
@@ -33,9 +30,9 @@ export default function ForestTerrain({
   const mapData = useForestMapStore((s) => s.mapData);
   const terrainVersion = useForestMapStore((s) => s.terrainVersion);
 
-  const groundPBR = useGroundPBR(56, 36);
-  const rockPBR = useRockPBR(42, 28);
-  const sandPBR = useSandPBR(48, 32);
+  const grassWebP = useGroundPBR(48, 30);
+  const rockWebP = useRockPBR(36, 24);
+  const sandWebP = useSandPBR(42, 28);
 
   const groundMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const rockMatRef = useRef<THREE.MeshStandardMaterial>(null);
@@ -96,31 +93,98 @@ export default function ForestTerrain({
 
   const materials = useMemo(() => {
     const gMat = new THREE.MeshStandardMaterial({
-      color: "#8eb584",
-      map: groundPBR.map,
-      normalMap: groundPBR.normalMap,
-      normalScale: GROUND_NORMAL_SCALE,
-      roughnessMap: groundPBR.roughnessMap,
+      color: "#9cd645", // Strictly matched to velvet Ghibli grass sunlit base for invisible fade-out
+      map: grassWebP.map,
+      roughnessMap: grassWebP.roughnessMap,
       roughness: 0.94,
     });
+    // Pass 2 Kazuo Oga / Ghibli meadow shading:
+    //   - Sunlit albedo strictly matched to #a4d94c / #a8dc50
+    //   - Broad slow-drifting soft cloud shadow patches (#a8dc50 -> #337d52)
+    //   - Cast tree shadows shift to deep cool emerald-teal (#1d5d46 -> #2b784e), NEVER grey!
+    const cloudTimeUniform = { value: 0 };
+    const isNightUniform = { value: 0 };
+    gMat.userData.cloudTimeUniform = cloudTimeUniform;
+    gMat.userData.isNightUniform = isNightUniform;
+
+    gMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uCloudTime = cloudTimeUniform;
+      shader.uniforms.uIsNight = isNightUniform;
+      shader.vertexShader =
+        `varying vec3 vMacroWorldPos;\n` +
+        shader.vertexShader.replace(
+          "#include <worldpos_vertex>",
+          `#include <worldpos_vertex>
+          vMacroWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        );
+      shader.fragmentShader =
+        `varying vec3 vMacroWorldPos;
+        uniform float uCloudTime;
+        uniform float uIsNight;
+        float macroHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float macroNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(macroHash(i), macroHash(i + vec2(1.0, 0.0)), u.x),
+            mix(macroHash(i + vec2(0.0, 1.0)), macroHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }\n` +
+        shader.fragmentShader.replace(
+          "#include <map_fragment>",
+          `#include <map_fragment>
+          vec2 mp = vMacroWorldPos.xz;
+          // Preserve subtle painted brushwork while aligning sunlit tint tightly to #a4d94c
+          float texDetail = clamp(dot(diffuseColor.rgb, vec3(0.333)) * 1.45, 0.88, 1.12);
+          float nMacro = macroNoise(mp * 0.012) * 0.65 + macroNoise(mp * 0.03 + vec2(4.2, 1.7)) * 0.35;
+          diffuseColor.rgb = mix(vec3(0.34, 0.68, 0.14), vec3(0.46, 0.78, 0.15), nMacro) * texDetail;`
+        ).replace(
+          "#include <lights_fragment_end>",
+          `#include <lights_fragment_end>
+          // Slow-drifting broad painterly cloud shadow bands across the meadow
+          vec2 cPos = vMacroWorldPos.xz * 0.011 + vec2(uCloudTime * 0.018, uCloudTime * 0.008);
+          float cn = macroNoise(cPos) * 0.65 + macroNoise(cPos * 2.1 + vec2(3.4, -1.9)) * 0.35;
+          float cloudLit = smoothstep(0.36, 0.60, cn);
+
+          // Convert real Three.js direct shadow illumination into deep cool emerald-teal vs luminous sunlit lime
+          float sunLum = dot(reflectedLight.directDiffuse, vec3(0.333));
+          float realLit = smoothstep(0.05, 0.22, sunLum);
+          float combinedLit = realLit * mix(0.32, 1.0, cloudLit);
+
+          vec3 colCastShadow = vec3(0.011, 0.112, 0.062);   // linear ~ #1c5d46 deep emerald-teal
+          vec3 colCloudShade = vec3(0.028, 0.198, 0.084);   // linear ~ #2b784e soft cloud shadow
+          vec3 colSunlit = vec3(0.332, 0.672, 0.060);       // linear ~ #9cd645 exact sunlit meadow match
+          vec3 colSunCrest = vec3(0.495, 0.785, 0.112);     // linear ~ #b8e35a bright crest
+
+          float texBreak = clamp(macroNoise(vMacroWorldPos.xz * 0.045) * 0.22 + 0.89, 0.88, 1.12);
+          vec3 ghibliLit = mix(colCastShadow, colCloudShade, smoothstep(0.0, 0.42, realLit));
+          ghibliLit = mix(ghibliLit, mix(colSunlit, colSunCrest, smoothstep(0.45, 0.85, cn)), combinedLit) * texBreak;
+
+          // Keep night mood respectful while giving day/sunset exact Kazuo Oga contrast!
+          float dayWeight = 1.0 - uIsNight;
+          reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, ghibliLit, dayWeight);
+          reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, vec3(0.0), dayWeight * 0.92);
+          reflectedLight.directSpecular *= (1.0 - dayWeight * 0.85);`
+        );
+    };
+    gMat.customProgramCacheKey = () => "ghibli-velvet-terrain-v2";
+
     const rMat = new THREE.MeshStandardMaterial({
-      color: "#b8aba0",
-      map: rockPBR.map,
-      normalMap: rockPBR.normalMap,
-      normalScale: ROCK_NORMAL_SCALE,
-      roughnessMap: rockPBR.roughnessMap,
-      roughness: 0.95,
+      color: "#ded6ce",
+      map: rockWebP.map,
+      roughness: 0.94,
     });
     const sMat = new THREE.MeshStandardMaterial({
-      color: "#f2e2c4",
-      map: sandPBR.map,
-      normalMap: sandPBR.normalMap,
-      normalScale: SAND_NORMAL_SCALE,
-      roughnessMap: sandPBR.roughnessMap,
-      roughness: 0.92,
+      color: "#fff3d6",
+      map: sandWebP.map,
+      roughness: 0.9,
     });
     return [gMat, rMat, sMat];
-  }, [groundPBR, rockPBR, sandPBR]);
+  }, [grassWebP, rockWebP, sandWebP]);
 
   useEffect(() => {
     groundMatRef.current = materials[0];
@@ -133,13 +197,14 @@ export default function ForestTerrain({
     };
   }, [materials]);
 
-  useFrame((_, delta) => {
-    const raining = useBoatStore.getState().isRaining;
+  useFrame((state, delta) => {
+    const st = useBoatStore.getState();
+    const raining = st.isRaining;
     const alpha = 1 - Math.exp(-3.0 * Math.min(delta, 0.05));
-    const targetGroundR = raining ? 0.48 : 0.94;
-    const targetRockR = raining ? 0.52 : 0.95;
-    const targetSandR = raining ? 0.44 : 0.92;
-    const targetEnv = raining ? 0.95 : 0.65;
+    const targetGroundR = raining ? 0.5 : 0.94;
+    const targetRockR = raining ? 0.52 : 0.94;
+    const targetSandR = raining ? 0.48 : 0.9;
+    const targetEnv = raining ? 0.95 : 0.6;
 
     const gm = groundMatRef.current;
     const rm = rockMatRef.current;
@@ -147,6 +212,12 @@ export default function ForestTerrain({
     if (gm) {
       gm.roughness += (targetGroundR - gm.roughness) * alpha;
       gm.envMapIntensity += (targetEnv - gm.envMapIntensity) * alpha;
+      if (gm.userData.cloudTimeUniform) {
+        gm.userData.cloudTimeUniform.value = state.clock.elapsedTime;
+      }
+      if (gm.userData.isNightUniform) {
+        gm.userData.isNightUniform.value = st.timeOfDay === "night" ? 1.0 : 0.0;
+      }
     }
     if (rm) {
       rm.roughness += (targetRockR - rm.roughness) * alpha;

@@ -1,18 +1,157 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { Text } from "@react-three/drei";
+import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import type { ReactNode } from "react";
+import { Text, useGLTF } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
-  PAVING_NORMAL_SCALE,
   usePavingPBR,
   useWoodPBR,
-  WOOD_NORMAL_SCALE,
 } from "../hooks/usePBRTextures";
 import { useBoatStore } from "../store/useBoatStore";
 import { useForestMapStore } from "../store/useForestMapStore";
 import { IS_MOBILE_GPU } from "../utils/device";
+import { useAnimeWaterMaterial } from "./useAnimeWaterMaterial";
 import { TOWN_STREAM_POINTS, WISTERIA_RIVER_POINTS } from "./generateOpenWorldMap";
 import { getTerrainHeight } from "./terrainUtils";
+
+export const HOUSE_TERRACOTTA_PATH = "/models/house_terracotta.glb";
+export const HOUSE_TEAL_PATH = "/models/house_teal.glb";
+export const CAFE_MODEL_PATH = "/models/cafe_roast_pine.glb";
+export const STREETLAMP_MODEL_PATH = "/models/streetlamp_town.glb";
+
+class TownAssetBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+interface TownPlacement {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  scale: number;
+}
+
+/**
+ * Multi-material InstancedMesh renderer for Batch 4 town buildings & streetlamps.
+ */
+function InstancedTownGLB({
+  modelPath,
+  items,
+  castShadow = !IS_MOBILE_GPU,
+  receiveShadow = true,
+}: {
+  modelPath: string;
+  items: TownPlacement[];
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+}) {
+  const gltf = useGLTF(modelPath, true);
+  const refs = useRef<(THREE.InstancedMesh | null)[]>([]);
+
+  const parts = useMemo(() => {
+    const root = gltf.scene;
+    root.updateMatrixWorld(true);
+    const out: Array<{ key: string; geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
+    let idx = 0;
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+      const rawMats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const m = rawMats[0];
+      if (!m) return;
+      const g = obj.geometry.clone();
+      g.applyMatrix4(obj.matrixWorld);
+      g.computeBoundingSphere();
+      const mat = m.clone();
+      out.push({ key: `${obj.uuid}-${idx++}`, geo: g, mat });
+    });
+    return out;
+  }, [gltf.scene]);
+
+  useEffect(() => {
+    return () => {
+      for (const p of parts) {
+        p.geo.dispose();
+        p.mat.dispose();
+      }
+    };
+  }, [parts]);
+
+  useLayoutEffect(() => {
+    const dummy = new THREE.Object3D();
+    parts.forEach((_, pi) => {
+      const im = refs.current[pi];
+      if (!im) return;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        dummy.position.set(it.x, it.y, it.z);
+        dummy.rotation.set(0, it.rotY, 0);
+        dummy.scale.setScalar(it.scale);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+    });
+  }, [parts, items]);
+
+  if (items.length === 0 || parts.length === 0) return null;
+
+  return (
+    <group>
+      {parts.map((p, i) => (
+        <instancedMesh
+          key={p.key}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          args={[p.geo, p.mat, items.length]}
+          castShadow={castShadow}
+          receiveShadow={receiveShadow}
+          frustumCulled={false}
+        />
+      ))}
+    </group>
+  );
+}
+
+function GroundedGLBModel({
+  modelPath,
+  position,
+  rotation = [0, 0, 0],
+  scale = 1,
+}: {
+  modelPath: string;
+  position: [number, number, number];
+  rotation?: [number, number, number];
+  scale?: number;
+}) {
+  const gltf = useGLTF(modelPath, true);
+  const cloned = useMemo(() => {
+    const c = gltf.scene.clone(true);
+    c.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = !IS_MOBILE_GPU;
+        obj.receiveShadow = true;
+      }
+    });
+    return c;
+  }, [gltf.scene]);
+
+  return (
+    <primitive
+      object={cloned}
+      position={position}
+      rotation={rotation}
+      scale={scale}
+    />
+  );
+}
 
 function buildWaterRibbon(
   points: [number, number][],
@@ -25,11 +164,17 @@ function buildWaterRibbon(
   const samples = curve.getPoints(80);
   const n = samples.length;
   const pos = new Float32Array(n * 2 * 3);
+  const uvs = new Float32Array(n * 2 * 2);
   const idx: number[] = [];
   const half = width / 2;
+  let dist = 0;
 
   for (let i = 0; i < n; i++) {
     const p = samples[i];
+    if (i > 0) {
+      const prevD = samples[i - 1];
+      dist += Math.hypot(p.x - prevD.x, p.z - prevD.z);
+    }
     const prev = samples[Math.max(0, i - 1)];
     const next = samples[Math.min(n - 1, i + 1)];
     const tx = next.x - prev.x;
@@ -45,6 +190,11 @@ function buildWaterRibbon(
     pos[i * 6 + 4] = y;
     pos[i * 6 + 5] = p.z + nz * half;
 
+    uvs[i * 4] = 0;
+    uvs[i * 4 + 1] = dist / 24;
+    uvs[i * 4 + 2] = 1;
+    uvs[i * 4 + 3] = dist / 24;
+
     if (i < n - 1) {
       const a = i * 2;
       const b = a + 1;
@@ -55,6 +205,7 @@ function buildWaterRibbon(
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
   return g;
@@ -76,12 +227,11 @@ function ParkingBay({ x, y, z, color }: { x: number; y: number; z: number; color
 }
 
 /**
- * Exact 1:1 Pinehaven Valley 1600x1000 Architecture & Water Bodies:
- *   - 38° tilted 4x3 Pinehaven Town buildings (~36 cozy cottages/shops) + mini-plaza circle
- *   - Wisteria River (y=0.4) + Hidden Waterfall cliff curtain (+176, -330) + Wisteria overhangs
- *   - Pinehaven Town Stream (y=1.6)
- *   - 3 Bridges: Main Town Wooden Bridge, North Trail Bridge, Coastal Harbor Stone Bridge
- *   - Harbor stone breakwater jetty + all exact blueprint POIs
+ * Exact 1:1 Pinehaven Valley 1600x1000 Architecture & Stylized Anime Water Bodies:
+ *   - Real Batch 4 GLB buildings (house_terracotta.glb, house_teal.glb, cafe_roast_pine.glb)
+ *   - Instanced streetlamp_town.glb along avenues
+ *   - Stylized anime water shader for Wisteria River, Town Stream & Hidden Waterfall Pool
+ *   - 3 Bridges, Harbor stone breakwater jetty, central plaza & overlook campfire
  */
 export default function TownProps() {
   const mapData = useForestMapStore((s) => s.mapData);
@@ -89,9 +239,8 @@ export default function TownProps() {
   const tripPrep = useBoatStore((s) => s.tripPrep);
   const woodPBR = useWoodPBR(2, 1);
   const pavingPBR = usePavingPBR(4, 4);
+  const riverWaterMat = useAnimeWaterMaterial(true);
 
-  const poleRef = useRef<THREE.InstancedMesh>(null);
-  const globeRef = useRef<THREE.InstancedMesh>(null);
   const fairyRef = useRef<THREE.InstancedMesh>(null);
   const wisteriaRef = useRef<THREE.InstancedMesh>(null);
   const fireRef = useRef<THREE.Mesh>(null);
@@ -106,23 +255,39 @@ export default function TownProps() {
   const picnicPOI = pois.find((p) => p.kind === "picnic");
   const overlookPOI = pois.find((p) => p.kind === "overlook");
 
-  const poleGeo = useMemo(() => new THREE.CylinderGeometry(0.11, 0.14, 5.2, 6), []);
-  const globeGeo = useMemo(() => new THREE.SphereGeometry(0.28, 8, 8), []);
+  const { terracottaHouses, tealHouses, lampPlacements } = useMemo(() => {
+    const terra: TownPlacement[] = [];
+    const teal: TownPlacement[] = [];
+    buildings.forEach((b, i) => {
+      const y = getTerrainHeight(b.x, b.z, mapData) - 0.12;
+      const scale = Math.max(0.85, Math.min(1.38, Math.max(b.w, b.d) / 7.5));
+      const p: TownPlacement = { x: b.x, y, z: b.z, rotY: b.rotY, scale };
+      if (i % 2 === 0) terra.push(p);
+      else teal.push(p);
+    });
+    const lp: TownPlacement[] = lamps.map((l) => ({
+      x: l.x,
+      y: getTerrainHeight(l.x, l.z, mapData) - 0.08,
+      z: l.z,
+      rotY: 0,
+      scale: 1,
+    }));
+    return { terracottaHouses: terra, tealHouses: teal, lampPlacements: lp };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buildings, lamps, terrainVersion]);
+
   const fairyGeo = useMemo(() => new THREE.SphereGeometry(0.13, 6, 6), []);
   const wisteriaRiverGeo = useMemo(() => buildWaterRibbon(WISTERIA_RIVER_POINTS, 0.4, 34), []);
   const townStreamGeo = useMemo(() => buildWaterRibbon(TOWN_STREAM_POINTS, 1.6, 18), []);
 
   useEffect(() => {
     return () => {
-      poleGeo.dispose();
-      globeGeo.dispose();
       fairyGeo.dispose();
       wisteriaRiverGeo.dispose();
       townStreamGeo.dispose();
     };
-  }, [poleGeo, globeGeo, fairyGeo, wisteriaRiverGeo, townStreamGeo]);
+  }, [fairyGeo, wisteriaRiverGeo, townStreamGeo]);
 
-  // Overhead fairy-light strings around Café & central mini-plaza
   const fairyPositions = useMemo(() => {
     const out: Array<[number, number, number]> = [];
     for (let s = 0; s < 5; s++) {
@@ -140,23 +305,6 @@ export default function TownProps() {
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
-    if (poleRef.current && globeRef.current) {
-      lamps.forEach((l, i) => {
-        const y = getTerrainHeight(l.x, l.z, mapData);
-        dummy.position.set(l.x, y + 2.6, l.z);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        poleRef.current!.setMatrixAt(i, dummy.matrix);
-
-        dummy.position.set(l.x, y + 5.3, l.z);
-        dummy.updateMatrix();
-        globeRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      poleRef.current.instanceMatrix.needsUpdate = true;
-      globeRef.current.instanceMatrix.needsUpdate = true;
-    }
-
     if (fairyRef.current) {
       fairyPositions.forEach(([x, y, z], i) => {
         dummy.position.set(x, y, z);
@@ -167,7 +315,6 @@ export default function TownProps() {
       fairyRef.current.instanceMatrix.needsUpdate = true;
     }
 
-    // Lush hanging purple Wisteria clusters along both banks of Wisteria River
     if (wisteriaRef.current) {
       const col = new THREE.Color();
       const palette = ["#c084fc", "#a855f7", "#e879f9", "#d8b4fe"];
@@ -192,7 +339,7 @@ export default function TownProps() {
       if (wisteriaRef.current.instanceColor) wisteriaRef.current.instanceColor.needsUpdate = true;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lamps, fairyPositions, terrainVersion]);
+  }, [fairyPositions, terrainVersion]);
 
   useFrame((state) => {
     const m = fireRef.current;
@@ -211,19 +358,14 @@ export default function TownProps() {
 
   return (
     <group>
-      {/* Wisteria River turquoise water ribbon (y=0.4) & Town Stream (y=1.6) */}
-      <mesh geometry={wisteriaRiverGeo} receiveShadow>
-        <meshStandardMaterial color="#18c3c9" emissive="#0e7490" emissiveIntensity={0.28} roughness={0.14} metalness={0.25} />
-      </mesh>
-      <mesh geometry={townStreamGeo} receiveShadow>
-        <meshStandardMaterial color="#27c4d8" emissive="#0284c7" emissiveIntensity={0.22} roughness={0.15} metalness={0.22} />
-      </mesh>
+      {/* Stylized anime water ribbons for Wisteria River (y=0.4) & Town Stream (y=1.6) */}
+      <mesh geometry={wisteriaRiverGeo} material={riverWaterMat} />
+      <mesh geometry={townStreamGeo} material={riverWaterMat} />
 
       {/* Hidden Waterfall Pool + plunging curtain from y=44 cliff at (+176, -330) */}
       <group position={[176, 0, -330]}>
-        <mesh position={[0, 0.44, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh position={[0, 0.44, 0]} rotation={[-Math.PI / 2, 0, 0]} material={riverWaterMat}>
           <circleGeometry args={[46, 28]} />
-          <meshStandardMaterial color="#22d3ee" emissive="#0891b2" emissiveIntensity={0.32} roughness={0.1} />
         </mesh>
         <mesh position={[0, 22, -26]} rotation={[0.16, 0, 0]}>
           <planeGeometry args={[24, 46]} />
@@ -235,11 +377,11 @@ export default function TownProps() {
         </mesh>
       </group>
 
-      {/* Bridge 1: Main Town Wooden Bridge at (-159.1, +168.8) — aligned 100% with main-highway tangent */}
+      {/* Bridge 1: Main Town Wooden Bridge at (-159.1, +168.8) */}
       <group position={[-159.1, 5.4, 168.8]} rotation={[0, 2.5345, 0]}>
         <mesh position={[0, 0.04, 0]} receiveShadow>
           <boxGeometry args={[14.8, 0.38, 28]} />
-          <meshStandardMaterial color="#9c6c46" map={woodPBR.map} normalMap={woodPBR.normalMap} normalScale={WOOD_NORMAL_SCALE} roughness={0.85} />
+          <meshStandardMaterial color="#9c6c46" map={woodPBR.map} roughness={0.85} />
         </mesh>
         {([-7.3, 7.3] as const).map((bx) => (
           <mesh key={bx} position={[bx, 0.85, 0]} castShadow={!IS_MOBILE_GPU}>
@@ -249,7 +391,7 @@ export default function TownProps() {
         ))}
       </group>
 
-      {/* Bridge 2: North Trail Wooden Bridge at (-455, +45) — aligned 100% with west-mountain-trail tangent */}
+      {/* Bridge 2: North Trail Wooden Bridge at (-455, +45) */}
       <group position={[-455.0, 4.36, 45.0]} rotation={[0, -2.5473, 0]}>
         <mesh position={[0, 0.04, 0]} receiveShadow>
           <boxGeometry args={[9.4, 0.36, 22]} />
@@ -263,18 +405,11 @@ export default function TownProps() {
         ))}
       </group>
 
-      {/* Bridge 3: Coastal Harbor Stone Bridge at (+465.2, -97.2) — aligned 100% with coastal-road tangent */}
+      {/* Bridge 3: Coastal Harbor Stone Bridge at (+465.2, -97.2) */}
       <group position={[465.2, 3.38, -97.2]} rotation={[0, -0.088, 0]}>
         <mesh position={[0, 0.06, 0]} receiveShadow>
           <boxGeometry args={[15.4, 0.56, 42]} />
-          <meshStandardMaterial
-            color="#d8d4cc"
-            map={pavingPBR.map}
-            normalMap={pavingPBR.normalMap}
-            normalScale={PAVING_NORMAL_SCALE}
-            roughnessMap={pavingPBR.roughnessMap}
-            roughness={0.82}
-          />
+          <meshStandardMaterial color="#d8d4cc" map={pavingPBR.map} roughness={0.85} />
         </mesh>
         {([-7.6, 7.6] as const).map((bx) => (
           <mesh key={bx} position={[bx, 0.92, 0]} castShadow={!IS_MOBILE_GPU}>
@@ -301,22 +436,14 @@ export default function TownProps() {
       <group position={[-300, plazaY, 265]}>
         <mesh position={[0, 0.12, 0]} receiveShadow>
           <cylinderGeometry args={[7.8, 8.2, 0.24, 24]} />
-          <meshStandardMaterial
-            color="#e5ded3"
-            map={pavingPBR.map}
-            normalMap={pavingPBR.normalMap}
-            normalScale={PAVING_NORMAL_SCALE}
-            roughnessMap={pavingPBR.roughnessMap}
-            roughness={0.86}
-          />
+          <meshStandardMaterial color="#e5ded3" map={pavingPBR.map} roughness={0.86} />
         </mesh>
         <mesh position={[0, 0.55, 0]} castShadow={!IS_MOBILE_GPU}>
           <cylinderGeometry args={[2.8, 3.0, 0.72, 16]} />
           <meshStandardMaterial color="#94a3b8" roughness={0.85} />
         </mesh>
-        <mesh position={[0, 0.88, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh position={[0, 0.88, 0]} rotation={[-Math.PI / 2, 0, 0]} material={riverWaterMat}>
           <circleGeometry args={[2.45, 18]} />
-          <meshStandardMaterial color="#38bdf8" emissive="#0ea5e9" emissiveIntensity={0.45} roughness={0.1} />
         </mesh>
         <mesh position={[0, 1.9, 0]}>
           <sphereGeometry args={[0.42, 10, 10]} />
@@ -324,105 +451,57 @@ export default function TownProps() {
         </mesh>
       </group>
 
-      {/* Tilted 4x3 Pinehaven Town buildings (~36 charming cottages & shops) */}
-      {buildings.map((b, i) => {
-        const y = getTerrainHeight(b.x, b.z, mapData);
-        return (
-          <group key={`bld-${i}`} position={[b.x, y, b.z]} rotation={[0, b.rotY, 0]}>
-            <mesh position={[0, b.h / 2, 0]} castShadow={!IS_MOBILE_GPU} receiveShadow>
-              <boxGeometry args={[b.w, b.h, b.d]} />
-              <meshStandardMaterial color={b.wallColor} roughness={0.86} />
-            </mesh>
-            <mesh position={[0, 0.4, 0]}>
-              <boxGeometry args={[b.w + 0.16, 0.8, b.d + 0.16]} />
-              <meshStandardMaterial color="#4b5563" roughness={0.92} />
-            </mesh>
-            <mesh position={[0, b.h + 1.4, 0]} rotation={[0, Math.PI / 4, 0]}>
-              <coneGeometry args={[Math.max(b.w, b.d) * 0.84, 2.9, 4]} />
-              <meshStandardMaterial color={b.roofColor} roughness={0.82} flatShading />
-            </mesh>
-            {b.style === "shop" && (
-              <mesh position={[0, 2.85, b.d / 2 + 0.85]} rotation={[0.28, 0, 0]}>
-                <boxGeometry args={[b.w * 0.86, 0.2, 1.9]} />
-                <meshStandardMaterial color={i % 2 === 0 ? "#b45309" : "#0f766e"} roughness={0.78} />
-              </mesh>
-            )}
-            {([-b.w * 0.26, b.w * 0.26] as const).map((wx, wi) => (
-              <mesh key={wi} position={[wx, b.h * 0.52, b.d / 2 + 0.06]}>
-                <boxGeometry args={[1.6, 1.45, 0.08]} />
-                <meshStandardMaterial color="#fff3d6" emissive="#fbbf24" emissiveIntensity={1.55} toneMapped={false} />
-              </mesh>
-            ))}
-          </group>
-        );
-      })}
+      {/* Real Batch 4 GLB Town Houses & Streetlamps (replaces ALL boxy procedural town cubes!) */}
+      <TownAssetBoundary>
+        <Suspense fallback={null}>
+          <InstancedTownGLB modelPath={HOUSE_TERRACOTTA_PATH} items={terracottaHouses} />
+          <InstancedTownGLB modelPath={HOUSE_TEAL_PATH} items={tealHouses} />
+          <InstancedTownGLB
+            modelPath={STREETLAMP_MODEL_PATH}
+            items={lampPlacements}
+            castShadow={false}
+          />
+        </Suspense>
+      </TownAssetBoundary>
 
-      {/* Roast & Pine Café (-360, +220) */}
+      {/* Roast & Pine Café — real cafe_roast_pine.glb */}
       {coffeePOI && (
         <group>
-          <group position={[coffeePOI.x, coffeeY, coffeePOI.z]} rotation={[0, coffeePOI.rotY, 0]}>
-            <mesh position={[0, 3.2, -5.5]} castShadow receiveShadow>
-              <boxGeometry args={[13.6, 6.4, 10.2]} />
-              <meshStandardMaterial color="#6e4733" roughness={0.85} />
-            </mesh>
-            <mesh position={[0, 6.95, -5.5]}>
-              <boxGeometry args={[14.4, 1.2, 11.2]} />
-              <meshStandardMaterial color="#2b1e16" roughness={0.8} />
-            </mesh>
-            <mesh position={[0, 0.14, 1.1]} receiveShadow>
-              <boxGeometry args={[14.0, 0.28, 4.4]} />
-              <meshStandardMaterial color="#b07d52" roughness={0.84} />
-            </mesh>
-            {([-4.8, -2.4, 0, 2.4, 4.8] as const).map((ax, si) => (
-              <mesh key={si} position={[ax, 3.1, 0.4]} rotation={[0.25, 0, 0]}>
-                <boxGeometry args={[2.35, 0.24, 3.1]} />
-                <meshStandardMaterial color={si % 2 === 0 ? "#d97706" : "#fff7ed"} roughness={0.8} />
-              </mesh>
-            ))}
-            <mesh position={[0, 1.9, -0.35]}>
-              <boxGeometry args={[9.4, 2.5, 0.14]} />
-              <meshStandardMaterial color="#fef3c7" emissive="#fb923c" emissiveIntensity={1.7} toneMapped={false} />
-            </mesh>
-            <mesh position={[0, 7.6, -0.2]}>
-              <boxGeometry args={[6.4, 1.35, 0.24]} />
-              <meshStandardMaterial color="#1e1b18" roughness={0.5} />
-            </mesh>
-            <Text position={[0, 7.6, -0.02]} fontSize={0.72} fontWeight={800} color="#fcd34d" anchorX="center" anchorY="middle">
-              COFFEE
+          <group position={[coffeePOI.x, coffeeY - 0.1, coffeePOI.z]} rotation={[0, coffeePOI.rotY, 0]}>
+            <TownAssetBoundary>
+              <Suspense fallback={null}>
+                <GroundedGLBModel modelPath={CAFE_MODEL_PATH} position={[0, 0, -5.2]} scale={1.38} />
+              </Suspense>
+            </TownAssetBoundary>
+            <Text
+              position={[0, 11.4, -0.4]}
+              rotation={[0, Math.PI, 0]}
+              fontSize={0.78}
+              fontWeight={800}
+              color="#fcd34d"
+              outlineWidth={0.08}
+              outlineColor="#1e1b18"
+              anchorX="center"
+              anchorY="middle"
+            >
+              ROAST &amp; PINE
             </Text>
           </group>
           <ParkingBay x={coffeePOI.x} y={coffeeY} z={coffeePOI.z + 5.0} color={tripPrep.coffeePickedUp ? "#4ade80" : "#f59e0b"} />
         </group>
       )}
 
-      {/* Valley Mart (-232, +260) */}
+      {/* Valley Mart — real house_teal.glb styled as a welcoming coastal grocer */}
       {groceryPOI && (
         <group>
-          <group position={[groceryPOI.x, groceryY, groceryPOI.z]} rotation={[0, groceryPOI.rotY, 0]}>
-            <mesh position={[0, 3.2, -5.5]} castShadow receiveShadow>
-              <boxGeometry args={[14.8, 6.4, 10.6]} />
-              <meshStandardMaterial color="#475569" roughness={0.82} />
-            </mesh>
-            <mesh position={[0, 6.9, -5.5]}>
-              <boxGeometry args={[15.4, 1.0, 11.2]} />
-              <meshStandardMaterial color="#0f766e" roughness={0.75} />
-            </mesh>
-            {([-5.0, -2.5, 0, 2.5, 5.0] as const).map((ax, si) => (
-              <mesh key={si} position={[ax, 3.18, 0.5]} rotation={[0.22, 0, 0]}>
-                <boxGeometry args={[2.45, 0.22, 2.6]} />
-                <meshStandardMaterial color={si % 2 === 0 ? "#0d9488" : "#f0fdfa"} roughness={0.78} />
-              </mesh>
-            ))}
-            <mesh position={[0, 2.0, -0.1]}>
-              <boxGeometry args={[11.0, 2.6, 0.14]} />
-              <meshStandardMaterial color="#e0f2fe" emissive="#34d399" emissiveIntensity={1.5} toneMapped={false} />
-            </mesh>
-            <mesh position={[0, 7.6, -0.05]}>
-              <boxGeometry args={[7.8, 1.35, 0.24]} />
-              <meshStandardMaterial color="#0f172a" roughness={0.5} />
-            </mesh>
-            <Text position={[0, 7.6, 0.12]} fontSize={0.68} fontWeight={800} color="#6ee7b7" anchorX="center" anchorY="middle">
-              GROCERIES
+          <group position={[groceryPOI.x, groceryY - 0.1, groceryPOI.z]} rotation={[0, groceryPOI.rotY, 0]}>
+            <TownAssetBoundary>
+              <Suspense fallback={null}>
+                <GroundedGLBModel modelPath={HOUSE_TEAL_PATH} position={[0, 0, -5.0]} scale={1.75} />
+              </Suspense>
+            </TownAssetBoundary>
+            <Text position={[0, 9.6, -0.2]} fontSize={0.72} fontWeight={800} color="#6ee7b7" outlineWidth={0.08} outlineColor="#0f172a" anchorX="center" anchorY="middle">
+              VALLEY MART
             </Text>
           </group>
           <ParkingBay x={groceryPOI.x} y={groceryY} z={groceryPOI.z - 5.0} color={tripPrep.groceriesBought ? "#4ade80" : "#2dd4bf"} />
@@ -478,7 +557,7 @@ export default function TownProps() {
         <group position={[overlookPOI.x, overlookY, overlookPOI.z]}>
           <mesh position={[0, 0.16, 0]} receiveShadow>
             <boxGeometry args={[18, 0.32, 14]} />
-            <meshStandardMaterial color="#9c6f44" map={woodPBR.map} normalMap={woodPBR.normalMap} normalScale={WOOD_NORMAL_SCALE} roughness={0.85} />
+            <meshStandardMaterial color="#9c6f44" map={woodPBR.map} roughness={0.85} />
           </mesh>
           <mesh position={[0, 0.35, 0]}>
             <cylinderGeometry args={[1.1, 1.25, 0.5, 9]} />
@@ -508,18 +587,6 @@ export default function TownProps() {
         <meshStandardMaterial color="#ffffff" roughness={0.86} flatShading />
       </instancedMesh>
 
-      {/* Streetlamps */}
-      {lamps.length > 0 && (
-        <>
-          <instancedMesh ref={poleRef} args={[poleGeo, undefined, lamps.length]} receiveShadow>
-            <meshStandardMaterial color="#27272a" roughness={0.65} metalness={0.5} />
-          </instancedMesh>
-          <instancedMesh ref={globeRef} args={[globeGeo, undefined, lamps.length]}>
-            <meshStandardMaterial color="#fef3c7" emissive="#fbbf24" emissiveIntensity={2.0} toneMapped={false} />
-          </instancedMesh>
-        </>
-      )}
-
       {/* Fairy lights */}
       {fairyPositions.length > 0 && (
         <instancedMesh ref={fairyRef} args={[fairyGeo, undefined, fairyPositions.length]}>
@@ -529,3 +596,8 @@ export default function TownProps() {
     </group>
   );
 }
+
+useGLTF.preload(HOUSE_TERRACOTTA_PATH, true);
+useGLTF.preload(HOUSE_TEAL_PATH, true);
+useGLTF.preload(CAFE_MODEL_PATH, true);
+useGLTF.preload(STREETLAMP_MODEL_PATH, true);

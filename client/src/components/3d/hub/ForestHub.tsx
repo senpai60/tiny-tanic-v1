@@ -1,85 +1,59 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { Float, Text } from "@react-three/drei";
+import { Component, Suspense, useCallback, useMemo, useRef } from "react";
+import type { ReactNode } from "react";
+import { Float, Text, useGLTF } from "@react-three/drei";
 import type { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import EditorSceneTools from "../../../editor/EditorSceneTools";
-import {
-  ROCK_NORMAL_SCALE,
-  useRockPBR,
-  useWoodPBR,
-  WOOD_NORMAL_SCALE,
-} from "../../../hooks/usePBRTextures";
+import { useWoodPBR } from "../../../hooks/usePBRTextures";
 import { useBoatStore } from "../../../store/useBoatStore";
 import { useForestMapStore } from "../../../store/useForestMapStore";
 import { IS_MOBILE_GPU } from "../../../utils/device";
+import { AnimeWaterOcean } from "../../../world/AnimeWater";
+import DynamicGhibliGrass from "../../../world/DynamicGhibliGrass";
 import ForestTerrain from "../../../world/ForestTerrain";
 import RoadSystem from "../../../world/RoadSystem";
 import TownProps from "../../../world/TownProps";
-import {
-  getTerrainHeight,
-} from "../../../world/terrainUtils";
-import type { PropEntry } from "../../../world/terrainUtils";
-import InstancedGLBForest from "../InstancedGLBForest";
+import { getTerrainHeight } from "../../../world/terrainUtils";
+import GhibliLODForest from "../GhibliLODForest";
+import InstancedGLBForest, {
+  BUSH_MODEL_PATH,
+  ROCK_MODEL_PATH,
+} from "../InstancedGLBForest";
 import BlueprintBoat from "../parts/BlueprintBoat";
 
-function InstancedGroundProps({
-  items,
-  geometry,
-  color,
-  yFactor,
-  useRock,
-}: {
-  items: PropEntry[];
-  geometry: THREE.BufferGeometry;
-  color: string;
-  yFactor: number;
-  useRock?: boolean;
-}) {
-  const mapData = useForestMapStore((s) => s.mapData);
-  const terrainVersion = useForestMapStore((s) => s.terrainVersion);
-  const rockPBR = useRockPBR(1, 1);
-  const ref = useRef<THREE.InstancedMesh>(null);
+const BOATHOUSE_MODEL_PATH = "/models/boathouse.glb";
 
-  useLayoutEffect(() => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    const dummy = new THREE.Object3D();
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      const y = getTerrainHeight(it.x, it.z, mapData);
-      dummy.position.set(it.x, y + yFactor * it.scale, it.z);
-      dummy.rotation.set(0, it.rotY, 0);
-      dummy.scale.set(it.scale * 1.1, it.scale * 0.78, it.scale);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, yFactor, terrainVersion]);
-
-  if (items.length === 0) return null;
-
-  return (
-    <instancedMesh ref={ref} args={[geometry, undefined, items.length]} castShadow={!IS_MOBILE_GPU} receiveShadow>
-      <meshStandardMaterial
-        color={color}
-        map={useRock ? rockPBR.map : undefined}
-        normalMap={useRock ? rockPBR.normalMap : undefined}
-        normalScale={useRock ? ROCK_NORMAL_SCALE : undefined}
-        roughnessMap={useRock ? rockPBR.roughnessMap : undefined}
-        roughness={0.94}
-        flatShading={!useRock}
-      />
-    </instancedMesh>
-  );
+class HubAssetBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
 }
 
-const HIGHWAY_SIGNS: Array<{ x: number; z: number; rotY: number; text: string }> = [
-  { x: -145, z: 152, rotY: 0, text: "Emerald Forest ->" },
-  { x: -85, z: -175, rotY: -0.4, text: "Cloudpeak Pass ->" },
-  { x: 452, z: 120, rotY: Math.PI / 2, text: "Sakura Coast ->" },
-  { x: 455, z: -195, rotY: -Math.PI / 2, text: "Harbor Dock ->" },
-];
+function BoathouseModel({
+  position,
+  rotation,
+}: {
+  position: [number, number, number];
+  rotation: [number, number, number];
+}) {
+  const gltf = useGLTF(BOATHOUSE_MODEL_PATH, true);
+  const cloned = useMemo(() => {
+    const c = gltf.scene.clone(true);
+    c.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = !IS_MOBILE_GPU;
+        obj.receiveShadow = true;
+      }
+    });
+    return c;
+  }, [gltf.scene]);
+
+  return <primitive object={cloned} position={position} rotation={rotation} scale={1.18} />;
+}
 
 /**
  * 100% Data-Driven HUB_FOREST powered by src/data/forestMapData.json
@@ -92,52 +66,74 @@ export default function ForestHub() {
   const boatReadyAtDock = useBoatStore((s) => s.boatReadyAtDock);
   const boatBlueprint = useBoatStore((s) => s.boatBlueprint);
 
-  const { pineInstances, sakuraInstances, saplingInstances } = useMemo(() => {
+  const {
+    greenTrees,
+    sakuraInstances,
+    rockInstances,
+    bushInstances,
+  } = useMemo(() => {
     const pinesSrc = mapData.props.trees;
     const sakurasSrc = mapData.props.sakuraTrees ?? [];
     const saplingsSrc = mapData.props.saplings ?? [];
+    const rocksSrc = mapData.props.rocks ?? [];
+    const bushesSrc = mapData.props.bushes ?? [];
 
-    const pineCap = IS_MOBILE_GPU ? 680 : pinesSrc.length;
-    const sakuraCap = IS_MOBILE_GPU ? 240 : sakurasSrc.length;
-    const saplingCap = IS_MOBILE_GPU ? 240 : saplingsSrc.length;
+    const rockCap = IS_MOBILE_GPU ? 90 : rocksSrc.length;
+    const bushCap = IS_MOBILE_GPU ? 200 : bushesSrc.length;
 
-    const pines = pinesSrc.slice(0, pineCap).map((t, i) => ({
+    const varScale = (i: number) => 0.85 + (((i * 73) % 36) / 100); // 0.85..1.20x
+
+    // Combine all pine & sapling positions into the 2-tier painted gouache green forest (~1,534 trees!)
+    const pines = pinesSrc.map((t, i) => ({
       x: t.x,
       y: getTerrainHeight(t.x, t.z, mapData) - 0.3,
       z: t.z,
-      scale: t.scale,
+      scale: t.scale * varScale(i),
       rotY: t.rotY,
-      tint: Math.sin(i * 19.3) * 0.5 + 0.5,
     }));
 
-    const sakuras = sakurasSrc.slice(0, sakuraCap).map((t, i) => ({
+    const saplings = saplingsSrc.map((t, i) => ({
+      x: t.x,
+      y: getTerrainHeight(t.x, t.z, mapData) - 0.45,
+      z: t.z,
+      scale: t.scale * 0.82 * varScale(i + 13),
+      rotY: t.rotY,
+    }));
+
+    const sakuras = sakurasSrc.map((t, i) => ({
       x: t.x,
       y: getTerrainHeight(t.x, t.z, mapData) - 0.3,
       z: t.z,
-      scale: t.scale,
+      scale: t.scale * varScale(i + 7),
       rotY: t.rotY,
-      tint: Math.sin(i * 11.7) * 0.5 + 0.5,
     }));
 
-    // Eye-level ground-sunk saplings hugging road edges
-    const saplings = saplingsSrc.slice(0, saplingCap).map((t, i) => ({
-      x: t.x,
-      y: getTerrainHeight(t.x, t.z, mapData) - 0.8,
-      z: t.z,
-      scale: t.scale,
-      rotY: t.rotY,
-      tint: Math.sin(i * 7.1) * 0.5 + 0.5,
+    const rocks = rocksSrc.slice(0, rockCap).map((r, i) => ({
+      x: r.x,
+      y: getTerrainHeight(r.x, r.z, mapData) - 0.15,
+      z: r.z,
+      scale: r.scale * 0.9 * varScale(i + 3),
+      rotY: r.rotY,
     }));
 
-    return { pineInstances: pines, sakuraInstances: sakuras, saplingInstances: saplings };
+    const bushes = bushesSrc.slice(0, bushCap).map((b, i) => ({
+      x: b.x,
+      y: getTerrainHeight(b.x, b.z, mapData) - 0.1,
+      z: b.z,
+      scale: b.scale * 1.15 * varScale(i + 19),
+      rotY: b.rotY,
+    }));
+
+    return {
+      greenTrees: [...pines, ...saplings],
+      sakuraInstances: sakuras,
+      rockInstances: rocks,
+      bushInstances: bushes,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapData.props.trees, mapData.props.sakuraTrees, mapData.props.saplings, terrainVersion]);
+  }, [mapData.props.trees, mapData.props.sakuraTrees, mapData.props.saplings, mapData.props.rocks, mapData.props.bushes, terrainVersion]);
 
-  const cabinWood = useWoodPBR(2, 1);
   const pierWood = useWoodPBR(2, 5);
-
-  const rockGeo = useMemo(() => new THREE.DodecahedronGeometry(0.75, 0), []);
-  useEffect(() => () => { rockGeo.dispose(); }, [rockGeo]);
 
   // Mutable handler slots wired cleanly by EditorSceneTools when ?editor=1 is active
   const downRef = useRef<((e: ThreeEvent<PointerEvent>) => void) | null>(null);
@@ -155,17 +151,8 @@ export default function ForestHub() {
 
   return (
     <group>
-      {/* Glittering sunset ocean surface at sea level (y=0) */}
-      <mesh position={[0, -0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[3600, 3600]} />
-        <meshStandardMaterial
-          color="#17a8c9"
-          emissive="#0d6da3"
-          emissiveIntensity={0.2}
-          roughness={0.14}
-          metalness={0.35}
-        />
-      </mesh>
+      {/* Stylized anime ocean surface with turquoise-to-cobalt gradient, ripples & foam */}
+      <AnimeWaterOcean />
 
       {/* Auto-slope PBR heightmap terrain */}
       <ForestTerrain
@@ -174,112 +161,51 @@ export default function ForestHub() {
         onPointerUp={editorActive ? () => upRef.current?.() : undefined}
       />
 
-      {/* Smooth spline roads + auto guardrails, stone walls & roadside curve chevrons */}
+      {/* Smooth spline roads + coastal guardrails, utility poles & power lines */}
       <RoadSystem roads={mapData.roads} />
 
-      {/* Cozy Pinehaven Town shops, buildings, streetlamps, fairy lights & overlook campfire */}
+      {/* Cozy Pinehaven Town GLB buildings, streetlamps, fairy lights & overlook campfire */}
       <TownProps />
 
-      {/* Japanese-style green directional highway signboards */}
-      {HIGHWAY_SIGNS.map((sg) => {
-        const sy = getTerrainHeight(sg.x, sg.z, mapData);
-        return (
-          <group key={sg.text} position={[sg.x, sy, sg.z]} rotation={[0, sg.rotY, 0]}>
-            <mesh position={[-1.4, 2.2, 0]}>
-              <cylinderGeometry args={[0.09, 0.1, 4.4, 6]} />
-              <meshStandardMaterial color="#e2e8f0" roughness={0.55} />
-            </mesh>
-            <mesh position={[1.4, 2.2, 0]}>
-              <cylinderGeometry args={[0.09, 0.1, 4.4, 6]} />
-              <meshStandardMaterial color="#e2e8f0" roughness={0.55} />
-            </mesh>
-            <mesh position={[0, 3.85, 0]}>
-              <boxGeometry args={[4.4, 1.12, 0.14]} />
-              <meshStandardMaterial color="#0f7a4b" roughness={0.45} />
-            </mesh>
-            <Text
-              position={[0, 3.85, 0.1]}
-              fontSize={0.38}
-              fontWeight={700}
-              color="#ffffff"
-              anchorX="center"
-              anchorY="middle"
-            >
-              {sg.text}
-            </Text>
-          </group>
-        );
-      })}
-
-      {/* Realistic instanced GLB pine & sakura forests (/models/pine_tree.glb + /models/sakura_tree.glb) */}
-      <InstancedGLBForest
-        instances={pineInstances}
-        modelPath="/models/pine_tree.glb"
-        targetHeight={14.5}
-        palette="pine"
-        castShadow={!IS_MOBILE_GPU}
-        receiveShadow
-        baseScale={1}
-      />
-      <InstancedGLBForest
-        instances={sakuraInstances}
-        modelPath="/models/sakura_tree.glb"
-        targetHeight={10.8}
-        palette="sakura"
-        castShadow={!IS_MOBILE_GPU}
-        receiveShadow
-        baseScale={1}
-      />
-      {saplingInstances.length > 0 && (
+      {/* 2-Tier LOD Kazuo Oga / Studio Ghibli Painted Gouache Forest (0-85m hero GLB, 85-480m 2D billboards) */}
+      <GhibliLODForest greenTrees={greenTrees} sakuraTrees={sakuraInstances} />
+      {bushInstances.length > 0 && (
         <InstancedGLBForest
-          instances={saplingInstances}
-          modelPath="/models/pine_tree.glb"
-          targetHeight={12.0}
-          palette="pine"
-          castShadow={false}
-          receiveShadow={false}
-          baseScale={1}
+          instances={bushInstances}
+          modelPath={BUSH_MODEL_PATH}
+          castShadow={!IS_MOBILE_GPU}
+          receiveShadow
         />
       )}
+      {rockInstances.length > 0 && (
+        <InstancedGLBForest
+          instances={rockInstances}
+          modelPath={ROCK_MODEL_PATH}
+          castShadow={!IS_MOBILE_GPU}
+          receiveShadow
+        />
+      )}
+      {/* Dynamic Car-Following GPU Ghibli Grass Meadow + Painted Wildflower Garden */}
+      <DynamicGhibliGrass />
 
-      {/* Instanced PBR boulders snapped cleanly to terrain height (no toy icosahedron blobs!) */}
-      <InstancedGroundProps items={mapData.props.rocks} geometry={rockGeo} color="#c8c6c2" yFactor={0.34} useRock />
-
-      {/* Boat Yard Cabin + Glowing Planning Desk */}
-      <group position={[boatYard.x + 8.5, yardY, boatYard.z]} rotation={[0, boatYard.rotY, 0]}>
-        <mesh position={[0, 1.65, 0]} castShadow receiveShadow>
-          <boxGeometry args={[5.6, 3.3, 5.4]} />
-          <meshStandardMaterial
-            color="#bd9674"
-            map={cabinWood.map}
-            normalMap={cabinWood.normalMap}
-            normalScale={WOOD_NORMAL_SCALE}
-            roughnessMap={cabinWood.roughnessMap}
-            roughness={0.85}
-          />
-        </mesh>
-        <mesh position={[0, 3.8, 0]} rotation={[0, Math.PI / 4, 0]}>
-          <coneGeometry args={[4.5, 1.7, 4]} />
-          <meshStandardMaterial color="#3b2618" roughness={0.85} flatShading />
-        </mesh>
-        <mesh position={[-2.83, 1.5, 0]}>
-          <boxGeometry args={[0.08, 1.25, 2.05]} />
-          <meshStandardMaterial color="#fde68a" emissive="#f59e0b" emissiveIntensity={1.8} toneMapped={false} />
-        </mesh>
-        <mesh position={[-2.88, 2.85, 0]} rotation={[0, -Math.PI / 2, 0]}>
-          <boxGeometry args={[3.6, 0.68, 0.12]} />
-          <meshStandardMaterial color="#2b1b12" roughness={0.6} />
-        </mesh>
+      {/* Boat Yard Boathouse GLB + Glowing Planning Desk */}
+      <group position={[boatYard.x + 8.5, yardY - 0.12, boatYard.z]} rotation={[0, boatYard.rotY - Math.PI / 2, 0]}>
+        <HubAssetBoundary>
+          <Suspense fallback={null}>
+            <BoathouseModel position={[0, 0, 0]} rotation={[0, 0, 0]} />
+          </Suspense>
+        </HubAssetBoundary>
         <Text
-          position={[-2.97, 2.85, 0]}
-          rotation={[0, -Math.PI / 2, 0]}
-          fontSize={0.34}
-          fontWeight={700}
+          position={[0, 8.8, 4.8]}
+          fontSize={0.52}
+          fontWeight={800}
           color="#fcd34d"
+          outlineWidth={0.06}
+          outlineColor="#1f1712"
           anchorX="center"
           anchorY="middle"
         >
-          BOAT YARD · TOURIST PLANNER
+          BOAT YARD
         </Text>
       </group>
       <group position={[boatYard.x + 3.5, yardY, boatYard.z]}>
@@ -300,9 +226,6 @@ export default function ForestHub() {
           <meshStandardMaterial
             color="#c8a684"
             map={pierWood.map}
-            normalMap={pierWood.normalMap}
-            normalScale={WOOD_NORMAL_SCALE}
-            roughnessMap={pierWood.roughnessMap}
             roughness={0.85}
           />
         </mesh>
@@ -360,3 +283,5 @@ export default function ForestHub() {
     </group>
   );
 }
+
+useGLTF.preload(BOATHOUSE_MODEL_PATH, true);

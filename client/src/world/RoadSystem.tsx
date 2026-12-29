@@ -1,18 +1,37 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import type { ReactNode } from "react";
+import { useGLTF } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
-  ASPHALT_NORMAL_SCALE,
-  GRAVEL_NORMAL_SCALE,
   useAsphaltPBR,
-  useGravelPBR,
+  useSandPBR,
 } from "../hooks/usePBRTextures";
 import { useBoatStore } from "../store/useBoatStore";
 import { useForestMapStore } from "../store/useForestMapStore";
+import { IS_MOBILE_GPU } from "../utils/device";
 import { getTerrainHeight, sampleRoadSpline } from "./terrainUtils";
 import type { ForestMapData, RoadDef, RoadSurface } from "./terrainUtils";
 
-function createAsphaltTexture(kind: "asphalt_yellow" | "alpine_tarmac"): THREE.CanvasTexture {
+export const GUARDRAIL_MODEL_PATH = "/models/guardrail_coastal.glb";
+export const UTILITY_POLE_MODEL_PATH = "/models/utility_pole.glb";
+
+class RoadAssetBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+/**
+ * Crisp transparent overlay ribbon with painted white side lines, subtle worn
+ * center markings, and soft warm dirt/grass edge shoulder blending layered
+ * cleanly over asphalt_anime_diff.webp!
+ */
+function createLaneOverlayTexture(kind: "asphalt_yellow" | "alpine_tarmac"): THREE.CanvasTexture {
   const w = 256;
   const h = 512;
   const canvas = document.createElement("canvas");
@@ -21,38 +40,47 @@ function createAsphaltTexture(kind: "asphalt_yellow" | "alpine_tarmac"): THREE.C
   const ctx = canvas.getContext("2d");
 
   if (ctx) {
-    // Base tarmac color
-    ctx.fillStyle = kind === "asphalt_yellow" ? "#262a30" : "#565d66";
-    ctx.fillRect(0, 0, w, h);
+    ctx.clearRect(0, 0, w, h);
 
-    // Subtle aggregate asphalt speckle noise
-    for (let i = 0; i < 4200; i++) {
-      const rx = ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1;
-      const ry = ((Math.sin(i * 78.233) * 43758.5453) % 1 + 1) % 1;
-      const shade = kind === "asphalt_yellow" ? 28 + (i % 34) : 72 + (i % 36);
-      ctx.fillStyle = `rgba(${shade},${shade},${shade + 4},0.35)`;
-      ctx.fillRect(rx * w, ry * h, 2, 2);
-    }
+    // Soft warm grass/dirt edge shoulder blend along outer 7% of each side
+    const leftGrad = ctx.createLinearGradient(0, 0, 22, 0);
+    leftGrad.addColorStop(0, "rgba(116, 128, 72, 0.72)");
+    leftGrad.addColorStop(0.55, "rgba(128, 120, 88, 0.28)");
+    leftGrad.addColorStop(1, "rgba(128, 120, 88, 0)");
+    ctx.fillStyle = leftGrad;
+    ctx.fillRect(0, 0, 22, h);
+
+    const rightGrad = ctx.createLinearGradient(w, 0, w - 22, 0);
+    rightGrad.addColorStop(0, "rgba(116, 128, 72, 0.72)");
+    rightGrad.addColorStop(0.55, "rgba(128, 120, 88, 0.28)");
+    rightGrad.addColorStop(1, "rgba(128, 120, 88, 0)");
+    ctx.fillStyle = rightGrad;
+    ctx.fillRect(w - 22, 0, 22, h);
 
     if (kind === "asphalt_yellow") {
-      // Solid crisp white shoulder lines
-      ctx.fillStyle = "#e2e8f0";
-      ctx.fillRect(10, 0, 7, h);
-      ctx.fillRect(w - 17, 0, 7, h);
-      // Crisp double-yellow center divider lines
-      ctx.fillStyle = "#facc15";
-      ctx.fillRect(w / 2 - 7, 0, 4.5, h);
-      ctx.fillRect(w / 2 + 2.5, 0, 4.5, h);
-    } else {
-      // Weathered dashed white edge lines on alpine tarmac
-      ctx.fillStyle = "#e2e8f0";
-      for (let y = 0; y < h; y += 96) {
-        ctx.fillRect(12, y, 6, 56);
-        ctx.fillRect(w - 18, y, 6, 56);
+      // Crisp painted white shoulder lines
+      ctx.fillStyle = "rgba(248, 250, 252, 0.92)";
+      ctx.fillRect(16, 0, 7, h);
+      ctx.fillRect(w - 23, 0, 7, h);
+
+      // Subtle worn center dashed/double markings
+      ctx.fillStyle = "rgba(253, 224, 71, 0.78)";
+      for (let y = 0; y < h; y += 64) {
+        const wear = 0.65 + (((y * 17) % 10) / 30);
+        ctx.globalAlpha = Math.min(0.88, wear);
+        ctx.fillRect(w / 2 - 5, y + 4, 3.2, 54);
+        ctx.fillRect(w / 2 + 1.8, y + 2, 3.2, 56);
       }
-      ctx.fillStyle = "rgba(241, 245, 249, 0.72)";
-      for (let y = 16; y < h; y += 128) {
-        ctx.fillRect(w / 2 - 3, y, 6, 52);
+      ctx.globalAlpha = 1;
+    } else {
+      // Alpine mountain tarmac: crisp white edge lines + worn dashed center line
+      ctx.fillStyle = "rgba(241, 245, 249, 0.88)";
+      ctx.fillRect(16, 0, 6, h);
+      ctx.fillRect(w - 22, 0, 6, h);
+
+      ctx.fillStyle = "rgba(241, 245, 249, 0.68)";
+      for (let y = 12; y < h; y += 128) {
+        ctx.fillRect(w / 2 - 2.5, y, 5, 58);
       }
     }
   }
@@ -111,7 +139,6 @@ function buildRoadRibbon(road: RoadDef, mapData: ForestMapData): THREE.BufferGeo
     const lz = p.z - p.nz * half;
     const rx = p.x + p.nx * half;
     const rz = p.z + p.nz * half;
-    // Match getSurfaceHeight exactly: use centerline terrain (never cliff-edge walls that cause wavy humps!)
     const y = Math.max(p.y, getTerrainHeight(p.x, p.z, mapData)) + 0.16;
     positions[vIdx] = lx;
     positions[vIdx + 1] = y;
@@ -132,7 +159,6 @@ function buildRoadRibbon(road: RoadDef, mapData: ForestMapData): THREE.BufferGeo
       const b = a + 1;
       const c = a + 2;
       const d = a + 3;
-      // Right-handed +Y upward normals!
       indices.push(a, b, c, b, d, c);
     }
   }
@@ -145,6 +171,14 @@ function buildRoadRibbon(road: RoadDef, mapData: ForestMapData): THREE.BufferGeo
   return geo;
 }
 
+interface Placement {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  scale?: number;
+}
+
 interface EdgeSegment {
   x: number;
   y: number;
@@ -153,17 +187,155 @@ interface EdgeSegment {
   len: number;
 }
 
+/**
+ * Multi-part instanced GLB prop renderer tailored for roadside guardrails & utility poles.
+ */
+function InstancedRoadGLB({
+  modelPath,
+  items,
+  castShadow = !IS_MOBILE_GPU,
+  receiveShadow = true,
+}: {
+  modelPath: string;
+  items: Placement[];
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+}) {
+  const gltf = useGLTF(modelPath, true);
+  const refs = useRef<(THREE.InstancedMesh | null)[]>([]);
+
+  const parts = useMemo(() => {
+    const root = gltf.scene;
+    root.updateMatrixWorld(true);
+    const out: Array<{ key: string; geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
+    let idx = 0;
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+      const rawMats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const m = rawMats[0];
+      if (!m) return;
+      const g = obj.geometry.clone();
+      g.applyMatrix4(obj.matrixWorld);
+      g.computeBoundingSphere();
+      const mat = m.clone();
+      out.push({ key: `${obj.uuid}-${idx++}`, geo: g, mat });
+    });
+    return out;
+  }, [gltf.scene]);
+
+  useEffect(() => {
+    return () => {
+      for (const p of parts) {
+        p.geo.dispose();
+        p.mat.dispose();
+      }
+    };
+  }, [parts]);
+
+  useLayoutEffect(() => {
+    const dummy = new THREE.Object3D();
+    parts.forEach((_, pi) => {
+      const im = refs.current[pi];
+      if (!im) return;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        dummy.position.set(it.x, it.y, it.z);
+        dummy.rotation.set(0, it.rotY, 0);
+        dummy.scale.setScalar(it.scale ?? 1);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+    });
+  }, [parts, items]);
+
+  if (items.length === 0 || parts.length === 0) return null;
+
+  return (
+    <group>
+      {parts.map((p, i) => (
+        <instancedMesh
+          key={p.key}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          args={[p.geo, p.mat, items.length]}
+          castShadow={castShadow}
+          receiveShadow={receiveShadow}
+          frustumCulled={false}
+        />
+      ))}
+    </group>
+  );
+}
+
+/**
+ * Single-draw-call sagging dark catenary power lines connecting consecutive utility poles.
+ */
+function PowerLines({ poles }: { poles: Placement[] }) {
+  const geo = useMemo(() => {
+    const segs = 10;
+    const verts: number[] = [];
+    for (let i = 0; i < poles.length - 1; i++) {
+      const a = poles[i];
+      const b = poles[i + 1];
+      const dist = Math.hypot(b.x - a.x, b.z - a.z);
+      // Only span consecutive poles on the same road stretch
+      if (dist > 62 || dist < 6) continue;
+
+      for (const wireOff of [-0.62, 0.62] as const) {
+        const ax = a.x + Math.sin(a.rotY) * wireOff;
+        const az = a.z + Math.cos(a.rotY) * wireOff;
+        const ay = a.y + 7.55;
+        const bx = b.x + Math.sin(b.rotY) * wireOff;
+        const bz = b.z + Math.cos(b.rotY) * wireOff;
+        const by = b.y + 7.55;
+        const sagMax = Math.min(2.4, dist * 0.042);
+
+        for (let s = 0; s < segs; s++) {
+          const t0 = s / segs;
+          const t1 = (s + 1) / segs;
+          const sag0 = Math.sin(t0 * Math.PI) * sagMax;
+          const sag1 = Math.sin(t1 * Math.PI) * sagMax;
+          verts.push(
+            ax + (bx - ax) * t0,
+            ay + (by - ay) * t0 - sag0,
+            az + (bz - az) * t0,
+            ax + (bx - ax) * t1,
+            ay + (by - ay) * t1 - sag1,
+            az + (bz - az) * t1
+          );
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+    return g;
+  }, [poles]);
+
+  useEffect(() => () => geo.dispose(), [geo]);
+
+  if (poles.length < 2) return null;
+
+  return (
+    <lineSegments geometry={geo}>
+      <lineBasicMaterial color="#1e2430" transparent opacity={0.78} />
+    </lineSegments>
+  );
+}
+
 function RoadMesh({
   road,
-  asphaltMap,
-  tarmacMap,
+  asphaltOverlay,
+  tarmacOverlay,
 }: {
   road: RoadDef;
-  asphaltMap: THREE.CanvasTexture;
-  tarmacMap: THREE.CanvasTexture;
+  asphaltOverlay: THREE.CanvasTexture;
+  tarmacOverlay: THREE.CanvasTexture;
 }) {
   const asphaltPBR = useAsphaltPBR(1, 1);
-  const gravelPBR = useGravelPBR(1, 1);
+  const sandPBR = useSandPBR(1, 1);
   const mapData = useForestMapStore((s) => s.mapData);
   const terrainVersion = useForestMapStore((s) => s.terrainVersion);
   const matRef = useRef<THREE.MeshStandardMaterial>(null);
@@ -175,77 +347,85 @@ function RoadMesh({
   );
   useEffect(() => () => geo.dispose(), [geo]);
 
-  // Wet-rain roughness floor strictly >= 0.26 on asphalt (no blinding white glare!)
   useFrame((_, delta) => {
     const m = matRef.current;
     if (!m) return;
     const raining = useBoatStore.getState().isRaining;
     const alpha = 1 - Math.exp(-3.0 * Math.min(delta, 0.05));
-    const dryR = road.surface === "gravel" ? 0.94 : 0.82;
-    const wetR = road.surface === "gravel" ? 0.46 : 0.28;
+    const dryR = road.surface === "gravel" ? 0.92 : 0.85;
+    const wetR = road.surface === "gravel" ? 0.5 : 0.34;
     const targetR = raining ? wetR : dryR;
-    const targetEnv = raining ? 1.25 : 0.72;
+    const targetEnv = raining ? 1.15 : 0.65;
     m.roughness += (targetR - m.roughness) * alpha;
     m.envMapIntensity += (targetEnv - m.envMapIntensity) * alpha;
   });
 
   const surface: RoadSurface = road.surface;
   const isGravel = surface === "gravel";
-  const map =
-    surface === "asphalt_yellow"
-      ? asphaltMap
-      : surface === "alpine_tarmac"
-        ? tarmacMap
-        : gravelPBR.map;
+  const overlayTex = surface === "asphalt_yellow" ? asphaltOverlay : tarmacOverlay;
 
   return (
-    <mesh geometry={geo} receiveShadow>
-      <meshStandardMaterial
-        ref={matRef}
-        color={isGravel ? "#d8c4a6" : "#ffffff"}
-        map={map}
-        normalMap={isGravel ? gravelPBR.normalMap : asphaltPBR.normalMap}
-        normalScale={isGravel ? GRAVEL_NORMAL_SCALE : ASPHALT_NORMAL_SCALE}
-        roughnessMap={isGravel ? gravelPBR.roughnessMap : asphaltPBR.roughnessMap}
-        roughness={isGravel ? 0.94 : 0.82}
-        polygonOffset
-        polygonOffsetFactor={-2}
-        polygonOffsetUnits={-2}
-      />
-    </mesh>
+    <group>
+      <mesh geometry={geo} receiveShadow>
+        <meshStandardMaterial
+          ref={matRef}
+          color={isGravel ? "#e6d2b5" : "#c5ccd8"}
+          map={isGravel ? sandPBR.map : asphaltPBR.map}
+          roughness={isGravel ? 0.92 : 0.85}
+          polygonOffset
+          polygonOffsetFactor={-2}
+          polygonOffsetUnits={-2}
+        />
+      </mesh>
+      {!isGravel && (
+        <mesh geometry={geo} receiveShadow>
+          <meshStandardMaterial
+            map={overlayTex}
+            transparent
+            depthWrite={false}
+            roughness={0.86}
+            polygonOffset
+            polygonOffsetFactor={-4}
+            polygonOffsetUnits={-4}
+          />
+        </mesh>
+      )}
+    </group>
   );
 }
 
 /**
- * Generates smooth spline road ribbons + single-InstancedMesh guardrails,
- * weathered stone retaining walls, and sharp-bend yellow/black curve chevron signs!
+ * Generates smooth spline road ribbons (crisp painted white side lines, subtle
+ * worn center markings, soft edge blend), instanced coastal guardrails
+ * (/models/guardrail_coastal.glb), instanced utility poles (/models/utility_pole.glb)
+ * with sagging catenary power lines, stone retaining walls & curve chevrons.
  */
 export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
   const mapData = useForestMapStore((s) => s.mapData);
   const terrainVersion = useForestMapStore((s) => s.terrainVersion);
   const asphaltPadPBR = useAsphaltPBR(2, 2);
-  const asphaltMap = useMemo(() => createAsphaltTexture("asphalt_yellow"), []);
-  const tarmacMap = useMemo(() => createAsphaltTexture("alpine_tarmac"), []);
+  const asphaltOverlay = useMemo(() => createLaneOverlayTexture("asphalt_yellow"), []);
+  const tarmacOverlay = useMemo(() => createLaneOverlayTexture("alpine_tarmac"), []);
   const chevronMap = useMemo(() => createChevronSignTexture(), []);
 
   useEffect(() => {
     return () => {
-      asphaltMap.dispose();
-      tarmacMap.dispose();
+      asphaltOverlay.dispose();
+      tarmacOverlay.dispose();
       chevronMap.dispose();
     };
-  }, [asphaltMap, tarmacMap, chevronMap]);
+  }, [asphaltOverlay, tarmacOverlay, chevronMap]);
 
-  const { guardrails, stoneWalls, chevrons, junctions } = useMemo(() => {
-    const gr: EdgeSegment[] = [];
+  const { guardrails, poles, stoneWalls, chevrons, junctions } = useMemo(() => {
+    const gr: Placement[] = [];
+    const pl: Placement[] = [];
     const sw: EdgeSegment[] = [];
     const ch: Array<{ x: number; y: number; z: number; rotY: number }> = [];
     const junc: Array<{ x: number; y: number; z: number; r: number }> = [];
 
-    // Pre-sample all roads once for fast cross-road collision checks & junction detection
     const allSampled = roads.map((road) => ({
       road,
-      pts: sampleRoadSpline(road, 4.5),
+      pts: sampleRoadSpline(road, 4.0), // Exact 4.0m spacing matches guardrail_coastal.glb X-length!
     }));
 
     const hitsBridge = (x: number, z: number): boolean =>
@@ -267,7 +447,6 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
       return false;
     };
 
-    // Detect road intersections so we place clean circular paved junction pads (no harsh centerline clipping!)
     for (let a = 0; a < allSampled.length; a++) {
       for (let b = a + 1; b < allSampled.length; b++) {
         const ga = allSampled[a];
@@ -296,7 +475,11 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
 
     for (let rIdx = 0; rIdx < allSampled.length; rIdx++) {
       const { road, pts } = allSampled[rIdx];
-      const off = road.width / 2 + 0.55;
+      const off = road.width / 2 + 0.58;
+      const isPoleRoad =
+        road.id.includes("coastal") ||
+        road.id.includes("town") ||
+        road.id.includes("main");
 
       for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i];
@@ -307,19 +490,21 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const segLen = Math.hypot(dx, dz) + 0.12;
-        const rotY = Math.atan2(dx, dz);
+        const rotZ = Math.atan2(dx, dz);
+        // guardrail_coastal.glb spans 4.0m along local +X axis -> rotY = atan2(-dz, dx)
+        const rotX = Math.atan2(-dz, dx);
 
         const lx = midX - a.nx * off;
         const lz = midZ - a.nz * off;
         if (!hitsAnyOtherRoad(lx, lz, rIdx)) {
           if (road.leftEdge === "guardrail") {
-            gr.push({ x: lx, y: midY + 0.62, z: lz, rotY, len: segLen });
+            gr.push({ x: lx, y: midY - 0.04, z: lz, rotY: rotX });
           } else if (road.leftEdge === "stone_wall") {
             sw.push({
               x: midX - a.nx * (off + 0.15),
               y: midY + 0.58,
               z: midZ - a.nz * (off + 0.15),
-              rotY,
+              rotY: rotZ,
               len: segLen,
             });
           }
@@ -329,19 +514,28 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
         const rz = midZ + a.nz * off;
         if (!hitsAnyOtherRoad(rx, rz, rIdx)) {
           if (road.rightEdge === "guardrail") {
-            gr.push({ x: rx, y: midY + 0.62, z: rz, rotY, len: segLen });
+            gr.push({ x: rx, y: midY - 0.04, z: rz, rotY: rotX + Math.PI });
           } else if (road.rightEdge === "stone_wall") {
             sw.push({
               x: midX + a.nx * (off + 0.15),
               y: midY + 0.58,
               z: midZ + a.nz * (off + 0.15),
-              rotY,
+              rotY: rotZ,
               len: segLen,
             });
           }
         }
 
-        // Auto yellow/black roadside curve chevron posts on outer edge of sharp bends (strictly off other roads)
+        // Line key coastal/town stretches with utility poles every ~40m (10 segments * 4m)
+        if (isPoleRoad && i > 1 && i % 10 === 0 && pl.length < (IS_MOBILE_GPU ? 45 : 85)) {
+          const px = midX - a.nx * (road.width / 2 + 2.4);
+          const pz = midZ - a.nz * (road.width / 2 + 2.4);
+          const py = getTerrainHeight(px, pz, mapData);
+          if (py > 1.2 && !hitsAnyOtherRoad(px, pz, rIdx)) {
+            pl.push({ x: px, y: py - 0.1, z: pz, rotY: rotX });
+          }
+        }
+
         if (road.chevrons && i > 0 && i % 2 === 0 && i < pts.length - 2) {
           const prev = pts[i - 1];
           const cross = prev.tx * a.tz - prev.tz * a.tx;
@@ -365,26 +559,15 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
       }
     }
 
-    return { guardrails: gr, stoneWalls: sw, chevrons: ch, junctions: junc };
+    return { guardrails: gr, poles: pl, stoneWalls: sw, chevrons: ch, junctions: junc };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roads, terrainVersion]);
 
-  const grRef = useRef<THREE.InstancedMesh>(null);
   const swRef = useRef<THREE.InstancedMesh>(null);
   const chRef = useRef<THREE.InstancedMesh>(null);
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
-    if (grRef.current) {
-      guardrails.forEach((s, i) => {
-        dummy.position.set(s.x, s.y, s.z);
-        dummy.rotation.set(0, s.rotY, 0);
-        dummy.scale.set(1, 1, s.len);
-        dummy.updateMatrix();
-        grRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      grRef.current.instanceMatrix.needsUpdate = true;
-    }
     if (swRef.current) {
       stoneWalls.forEach((s, i) => {
         dummy.position.set(s.x, s.y, s.z);
@@ -405,7 +588,7 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
       });
       chRef.current.instanceMatrix.needsUpdate = true;
     }
-  }, [guardrails, stoneWalls, chevrons]);
+  }, [stoneWalls, chevrons]);
 
   return (
     <group>
@@ -413,12 +596,11 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
         <RoadMesh
           key={road.id}
           road={road}
-          asphaltMap={asphaltMap}
-          tarmacMap={tarmacMap}
+          asphaltOverlay={asphaltOverlay}
+          tarmacOverlay={tarmacOverlay}
         />
       ))}
 
-      {/* Clean circular paved intersection pads so centerlines never harshly clip */}
       {junctions.map((jc, i) => (
         <mesh
           key={`junc-${i}`}
@@ -428,12 +610,9 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
         >
           <circleGeometry args={[jc.r, 20]} />
           <meshStandardMaterial
-            color="#9fa6b2"
+            color="#a6adb8"
             map={asphaltPadPBR.map}
-            normalMap={asphaltPadPBR.normalMap}
-            normalScale={ASPHALT_NORMAL_SCALE}
-            roughnessMap={asphaltPadPBR.roughnessMap}
-            roughness={0.82}
+            roughness={0.85}
             polygonOffset
             polygonOffsetFactor={-3}
             polygonOffsetUnits={-3}
@@ -441,12 +620,26 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
         </mesh>
       ))}
 
-      {guardrails.length > 0 && (
-        <instancedMesh ref={grRef} args={[undefined, undefined, guardrails.length]} castShadow receiveShadow>
-          <boxGeometry args={[0.2, 0.34, 1]} />
-          <meshStandardMaterial color="#e8eef5" roughness={0.48} metalness={0.22} />
-        </instancedMesh>
-      )}
+      {/* Real coastal W-beam guardrails (replaces chunky white box walls!) */}
+      <RoadAssetBoundary>
+        <Suspense fallback={null}>
+          <InstancedRoadGLB
+            modelPath={GUARDRAIL_MODEL_PATH}
+            items={guardrails}
+            castShadow={!IS_MOBILE_GPU}
+            receiveShadow
+          />
+          <InstancedRoadGLB
+            modelPath={UTILITY_POLE_MODEL_PATH}
+            items={poles}
+            castShadow={!IS_MOBILE_GPU}
+            receiveShadow
+          />
+        </Suspense>
+      </RoadAssetBoundary>
+
+      {/* Subtle sagging dark catenary power lines between utility poles */}
+      <PowerLines poles={poles} />
 
       {stoneWalls.length > 0 && (
         <instancedMesh ref={swRef} args={[undefined, undefined, stoneWalls.length]} castShadow receiveShadow>
@@ -464,3 +657,6 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
     </group>
   );
 }
+
+useGLTF.preload(GUARDRAIL_MODEL_PATH, true);
+useGLTF.preload(UTILITY_POLE_MODEL_PATH, true);

@@ -8,38 +8,54 @@ import { IS_MOBILE_GPU } from "../../utils/device";
 
 const SKY_PALETTES: Record<
   TimeOfDay,
-  { zenith: string; mid: string; horizon: string; cloudTop: string; cloudShade: string; glow: string }
+  {
+    zenith: string;
+    mid: string;
+    horizon: string;
+    horizonGlow: string;
+    cloudTop: string;
+    cloudMid: string;
+    cloudShade: string;
+    glow: string;
+  }
 > = {
   day: {
-    zenith: "#0d4fa8",    // Iconic Makoto Shinkai crisp cobalt zenith
-    mid: "#3aa0f5",       // Clear vibrant azure sky
-    horizon: "#d8f2ff",   // Bright luminous blue-white horizon
-    cloudTop: "#ffffff",  // Crisp sunlit white cumulus tops
-    cloudShade: "#b5d4f5",// Soft cool sky-blue cloud undersides
-    glow: "#fff7de",
+    zenith: "#146ee0",      // Exact reference cobalt-cerulean zenith
+    mid: "#3b97f5",         // Bright azure mid-sky
+    horizon: "#b5e3ff",     // Misty bright sky horizon
+    horizonGlow: "#e6f6ff", // Luminous horizon haze behind clouds
+    cloudTop: "#fffdf7",    // Warm white sunlit cumulus puffs
+    cloudMid: "#9eb0dc",    // Soft lavender-periwinkle shadow transition
+    cloudShade: "#7c96cc",  // Cool periwinkle cloud bellies
+    glow: "#fff1c2",
   },
   sunset: {
-    zenith: "#253e70",    // Natural twilight steel-blue zenith (zero neon pink!)
-    mid: "#6e8bb8",       // Calm golden-hour slate blue
-    horizon: "#ffd29d",   // Warm natural golden-apricot horizon
-    cloudTop: "#fff0d6",  // Sunlit cream-gold cloud rims
-    cloudShade: "#8c9ec2",// Cool dusk-blue cloud undersides
-    glow: "#ffe4b5",
+    zenith: "#253e70",      // Natural twilight steel-blue zenith
+    mid: "#6e8bb8",         // Calm golden-hour slate blue
+    horizon: "#ffd29d",     // Warm natural golden-apricot horizon
+    horizonGlow: "#fff0d6",
+    cloudTop: "#fff5dc",
+    cloudMid: "#b5b8d1",
+    cloudShade: "#5f709c",
+    glow: "#ffd99a",
   },
   night: {
     zenith: "#04091b",
     mid: "#0b1e42",
     horizon: "#1d3a68",
-    cloudTop: "#334d7a",
+    horizonGlow: "#2d558c",
+    cloudTop: "#405c8c",
+    cloudMid: "#22365e",
     cloudShade: "#0e1a36",
     glow: "#7dd3fc",
   },
 };
 
 /**
- * Crisp Makoto Shinkai Anime Clear Sky Dome with high drifting procedural
- * FBM cumulus clouds painted right inside the fragment shader (0 low-poly balls,
- * 0 clouds colliding with Cloudpeak Mountain Pass, 1 single draw call!).
+ * Makoto Shinkai Painted Cloud Sky Dome (Custom GLSL ShaderMaterial):
+ * Deep cobalt -> cerulean -> luminous turquoise-cyan horizon, domain-warped FBM
+ * cel-stepped cumulus clouds (cream sunlit tops / sky-blue mids / periwinkle bases),
+ * and a radiant warm sun disc with golden atmospheric halo.
  */
 export function AnimeSkyDome({
   timeOfDay,
@@ -48,6 +64,7 @@ export function AnimeSkyDome({
   timeOfDay: TimeOfDay;
   sunPos: [number, number, number];
 }) {
+  const domeRef = useRef<THREE.Mesh>(null);
   const matRef = useRef<THREE.ShaderMaterial | null>(null);
   const material = useMemo(
     () =>
@@ -59,7 +76,9 @@ export function AnimeSkyDome({
           uZenith: { value: new THREE.Color(SKY_PALETTES.day.zenith) },
           uMid: { value: new THREE.Color(SKY_PALETTES.day.mid) },
           uHorizon: { value: new THREE.Color(SKY_PALETTES.day.horizon) },
+          uHorizonGlow: { value: new THREE.Color(SKY_PALETTES.day.horizonGlow) },
           uCloudTop: { value: new THREE.Color(SKY_PALETTES.day.cloudTop) },
+          uCloudMid: { value: new THREE.Color(SKY_PALETTES.day.cloudMid) },
           uCloudShade: { value: new THREE.Color(SKY_PALETTES.day.cloudShade) },
           uGlow: { value: new THREE.Color(SKY_PALETTES.day.glow) },
           uSunDir: { value: new THREE.Vector3(0.4, 0.5, -0.7).normalize() },
@@ -69,16 +88,18 @@ export function AnimeSkyDome({
         vertexShader: `
           varying vec3 vDir;
           void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vDir = normalize(wp.xyz);
-            gl_Position = projectionMatrix * viewMatrix * wp;
+            // Local direction so locking dome position to camera gives seamless infinite sky!
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           }
         `,
         fragmentShader: `
           uniform vec3 uZenith;
           uniform vec3 uMid;
           uniform vec3 uHorizon;
+          uniform vec3 uHorizonGlow;
           uniform vec3 uCloudTop;
+          uniform vec3 uCloudMid;
           uniform vec3 uCloudShade;
           uniform vec3 uGlow;
           uniform vec3 uSunDir;
@@ -104,9 +125,10 @@ export function AnimeSkyDome({
           float fbm(vec2 p) {
             float v = 0.0;
             float a = 0.5;
+            mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
             for (int i = 0; i < 5; i++) {
               v += a * noise(p);
-              p = p * 2.04 + vec2(1.7, 9.2);
+              p = rot * p * 2.03 + vec2(1.7, 9.2);
               a *= 0.5;
             }
             return v;
@@ -114,34 +136,70 @@ export function AnimeSkyDome({
 
           void main() {
             vec3 dir = normalize(vDir);
+            vec3 sDir = normalize(uSunDir);
             float h = clamp(dir.y, 0.0, 1.0);
 
-            // Clear azure anime sky gradient
-            vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.30, h));
-            col = mix(col, uZenith, smoothstep(0.24, 0.88, h));
+            // Multi-stop Makoto Shinkai azure sky gradient
+            vec3 col = mix(uHorizonGlow, uHorizon, smoothstep(0.0, 0.09, h));
+            col = mix(col, uMid, smoothstep(0.06, 0.34, h));
+            col = mix(col, uZenith, smoothstep(0.28, 0.88, h));
 
-            // Sun / moon glow halo
-            float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
-            col += uGlow * pow(sunAmt, 14.0) * (uIsNight > 0.5 ? 0.16 : 0.28);
-            col += vec3(1.0, 0.99, 0.94) * pow(sunAmt, 160.0) * (uIsNight > 0.5 ? 0.3 : 0.72);
+            // Radiant warm sun disc + soft golden atmospheric bloom halo
+            float sunAmt = max(dot(dir, sDir), 0.0);
+            float haloWide = pow(sunAmt, 7.0) * (uIsNight > 0.5 ? 0.14 : 0.24);
+            float haloMid = pow(sunAmt, 36.0) * (uIsNight > 0.5 ? 0.22 : 0.42);
+            float sunDisc = smoothstep(0.9968, 0.9982, sunAmt) * (uIsNight > 0.5 ? 0.55 : 1.0);
+            col += uGlow * (haloWide + haloMid);
+            col = mix(col, vec3(1.0, 0.99, 0.93), sunDisc);
 
-            // High crisp anime cumulus cloud deck (painted cleanly in shader above horizon!)
-            if (dir.y > 0.06) {
-              vec2 cloudUv = dir.xz / (dir.y + 0.22) * 1.15;
-              cloudUv += vec2(uTime * 0.008, uTime * 0.0035);
-              float base = fbm(cloudUv);
-              float detail = fbm(cloudUv * 2.4 + vec2(3.1, -1.7));
-              float d = base * 0.78 + detail * 0.22;
+            // Towering painterly Ghibli cumulus clouds rising dramatically behind the hills (3°–42°)
+            if (dir.y > 0.025) {
+              vec2 drift = vec2(uTime * 0.0045, uTime * 0.0018);
+              float az = atan(dir.x, dir.z);
+              float el = dir.y;
+              vec2 towerUv = vec2(az * 2.15, el * 2.85) + drift * 2.2;
+              vec2 warp = vec2(
+                fbm(towerUv * 1.15),
+                fbm(towerUv * 1.15 + vec2(4.8, 1.7))
+              );
+              float t1 = fbm(towerUv + (warp - 0.5) * 0.72);
+              float t2 = fbm(towerUv * 2.25 + vec2(-2.1, 3.8));
+              float t3 = fbm(towerUv * 4.4 + vec2(1.4, -2.7));
+              float towerDensity = t1 * 0.62 + t2 * 0.26 + t3 * 0.12;
 
-              // Crisp anime cloud mask (stays high, clean gaps showing blue sky!)
-              float mask = smoothstep(0.55, 0.68, d);
-              mask *= smoothstep(0.06, 0.20, dir.y);
-              mask *= (1.0 - smoothstep(0.75, 0.98, dir.y) * 0.35);
+              // Generous billowing cumulus banks (elevation 3° = 0.052 -> 42° = 0.67)
+              float lowBankBoost = smoothstep(0.62, 0.05, el) * 0.28;
+              float maskTower = smoothstep(0.45 - lowBankBoost, 0.51 - lowBankBoost, towerDensity);
+              float horizonIn = smoothstep(0.025, 0.065, el);
+              float topOut = 1.0 - smoothstep(0.46, 0.70, el);
+              maskTower *= horizonIn * topOut;
 
-              // Subtle sunlit top vs soft cool blue cloud underside
-              float lit = smoothstep(0.56, 0.74, fbm(cloudUv + normalize(uSunDir.xz) * 0.08));
-              vec3 cloudCol = mix(uCloudShade, uCloudTop, clamp(lit * 0.8 + sunAmt * 0.35, 0.0, 1.0));
-              col = mix(col, cloudCol, mask * (uIsNight > 0.5 ? 0.38 : 0.92));
+              // Scattered wispy high-altitude cloud shreds against cobalt zenith
+              vec2 wispUv = dir.xz / (el + 0.15) * 2.0 + drift * 1.6;
+              float w1 = fbm(wispUv * vec2(1.3, 2.1) + vec2(7.1, -3.2));
+              float w2 = fbm(wispUv * 3.5 - drift);
+              float maskWisp = smoothstep(0.58, 0.67, w1 * 0.68 + w2 * 0.32)
+                * smoothstep(0.28, 0.48, el)
+                * (1.0 - smoothstep(0.84, 0.98, el));
+
+              float mask = clamp(max(maskTower, maskWisp * 0.95), 0.0, 1.0);
+
+              // Crisp cel-stepped warm-white (#ffffff) sunlit puffs & lavender-periwinkle (#9eb0dc) bellies
+              vec2 sunSampleOff = normalize(vec2(sDir.x, sDir.y) + vec2(0.0001)) * 0.15;
+              float sunSample = fbm(towerUv + sunSampleOff + (warp - 0.5) * 0.48);
+              float litRim = clamp((towerDensity - sunSample) * 4.2 + 0.56, 0.0, 1.0);
+              float heightLit = smoothstep(0.06, 0.34, el) * 0.36 + sunAmt * 0.26;
+              float shadeVal = clamp(litRim * 0.64 + heightLit, 0.0, 1.0);
+
+              float bandMid = smoothstep(0.26, 0.34, shadeVal);
+              float bandTop = smoothstep(0.50, 0.58, shadeVal);
+              vec3 cloudCol = mix(uCloudShade, uCloudMid, bandMid);
+              cloudCol = mix(cloudCol, vec3(1.0, 0.996, 0.985), bandTop);
+
+              cloudCol = mix(cloudCol, vec3(1.0, 0.996, 0.985), maskWisp * (1.0 - maskTower) * 0.92);
+              cloudCol += uGlow * pow(sunAmt, 12.0) * 0.14 * (1.0 - bandTop * 0.5);
+
+              col = mix(col, cloudCol, mask * (uIsNight > 0.5 ? 0.36 : 1.0));
             }
 
             // Soft Milky Way shimmer at night
@@ -172,21 +230,31 @@ export function AnimeSkyDome({
     m.uniforms.uZenith.value.set(p.zenith);
     m.uniforms.uMid.value.set(p.mid);
     m.uniforms.uHorizon.value.set(p.horizon);
+    m.uniforms.uHorizonGlow.value.set(p.horizonGlow);
     m.uniforms.uCloudTop.value.set(p.cloudTop);
+    m.uniforms.uCloudMid.value.set(p.cloudMid);
     m.uniforms.uCloudShade.value.set(p.cloudShade);
     m.uniforms.uGlow.value.set(p.glow);
     m.uniforms.uSunDir.value.set(...sunPos).normalize();
     m.uniforms.uIsNight.value = timeOfDay === "night" ? 1.0 : 0.0;
   }, [timeOfDay, sunPos]);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const m = matRef.current;
     if (m) m.uniforms.uTime.value += Math.min(delta, 0.05);
+    const dome = domeRef.current;
+    if (dome) dome.position.copy(state.camera.position);
   });
 
   return (
-    <mesh material={material} scale={[1600, 1600, 1600]} renderOrder={-10}>
-      <sphereGeometry args={[1, 32, 24]} />
+    <mesh
+      ref={domeRef}
+      material={material}
+      scale={[420, 420, 420]}
+      renderOrder={-10}
+      frustumCulled={false}
+    >
+      <sphereGeometry args={[1, 48, 32]} />
     </mesh>
   );
 }

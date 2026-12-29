@@ -24,14 +24,13 @@ import {
 } from "./AnimeEffects";
 import { IS_MOBILE_GPU } from "../../utils/device";
 import { boatPhysics } from "../../store/boatInput";
+import { carPhysics, hubPlayerState } from "../../store/hubState";
 import { useBoatStore } from "../../store/useBoatStore";
 import type { TimeOfDay, WorldMap } from "../../store/useBoatStore";
 import { createSeamlessWaterNormalMap } from "../../utils/waterNormalTexture";
 import {
-  ROCK_NORMAL_SCALE,
   useRockPBR,
   useWoodPBR,
-  WOOD_NORMAL_SCALE,
 } from "../../hooks/usePBRTextures";
 
 class EnvErrorBoundary extends Component<
@@ -67,55 +66,55 @@ interface TimePreset {
 
 const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
   day: {
-    bg: "#88cfff",
-    skyTop: "#0f56b8",
-    fog: "#bde9ff", // Crisp pastel-blue Shinkai aerial perspective (zero muddy brown!)
-    fogDensity: { hub: 0.0014, builder: 0.0032, river: 0.0035 },
-    ambient: 0.62,
-    hemiSky: "#59bfff", // Vibrant cool sky fill
-    hemiGround: "#2d5a43", // Lush emerald ground bounce
-    hemiIntensity: 0.95,
-    lightPos: [45, 58, -75],
-    lightIntensity: 1.95,
-    lightColor: "#fff3d6", // Warm sunlit Ghibli key light
-    sunColor: "#fff7db",
-    sunDiscColor: "#fffbe8",
+    bg: "#7db2eb",
+    skyTop: "#146ee0",
+    fog: "#6498d4", // Soft periwinkle-blue atmospheric haze matching reference distant trees
+    fogDensity: { hub: 0.00105, builder: 0.0026, river: 0.0029 },
+    ambient: 0.3,
+    hemiSky: "#72bfff", // Bright cool sky bounce
+    hemiGround: "#184f48", // Deep cool emerald-teal ground bounce (never grey!)
+    hemiIntensity: 0.92,
+    lightPos: [58, 62, -68], // ~35 deg elevation so tree & car shadows stretch visibly across grass & road!
+    lightIntensity: 2.95,
+    lightColor: "#fff4d6", // Warm golden anime sunlight
+    sunColor: "#fff9e2",
+    sunDiscColor: "#fffdf5",
     envPreset: "park",
-    envIntensity: 0.72,
+    envIntensity: 0.62,
   },
   sunset: {
     bg: "#c7d4e6",
     skyTop: "#253e70",
-    fog: "#dfd0bd", // Natural warm golden-hour atmospheric haze (zero neon pink!)
-    fogDensity: { hub: 0.0014, builder: 0.003, river: 0.0034 },
-    ambient: 0.48,
+    fog: "#dfd0bd",
+    fogDensity: { hub: 0.00125, builder: 0.003, river: 0.0034 },
+    ambient: 0.32,
     hemiSky: "#7ba7d6",
-    hemiGround: "#3c4a42",
+    hemiGround: "#2e3f3d",
     hemiIntensity: 0.88,
-    lightPos: [48, 26, -96],
-    lightIntensity: 1.9,
+    lightPos: [64, 34, -88],
+    lightIntensity: 2.4,
     lightColor: "#ffd2a0",
     sunColor: "#ffe0b5",
     sunDiscColor: "#fff4d6",
     envPreset: "sunset",
-    envIntensity: 0.62,
+    envIntensity: 0.58,
   },
   night: {
     bg: "#0a1733",
     skyTop: "#04091b",
     fog: "#162d54",
     fogDensity: { hub: 0.0022, builder: 0.0044, river: 0.0048 },
-    ambient: 0.28,
+    ambient: 0.24,
     hemiSky: "#3b82f6",
     hemiGround: "#0c2230",
     hemiIntensity: 0.65,
     lightPos: [-28, 40, -90],
-    lightIntensity: 0.85,
+    lightIntensity: 0.95,
     lightColor: "#bae6fd",
     sunColor: "#7dd3fc",
     sunDiscColor: "#f0f9ff",
     envPreset: "night",
-    envIntensity: 0.4,
+    envIntensity: 0.38,
   },
 };
 
@@ -137,41 +136,232 @@ const WATER_COLORS: Record<WorldMap, Record<TimeOfDay, string>> = {
   },
 };
 
+function ridgeHash(x: number, y: number): number {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+function ridgeNoise(x: number, y: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = ridgeHash(ix, iy);
+  const b = ridgeHash(ix + 1, iy);
+  const c = ridgeHash(ix, iy + 1);
+  const d = ridgeHash(ix + 1, iy + 1);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+function ridgeFbm(x: number, y: number): number {
+  let v = 0;
+  let amp = 0.5;
+  let freq = 1;
+  for (let i = 0; i < 4; i++) {
+    v += amp * ridgeNoise(x * freq, y * freq);
+    freq *= 2.05;
+    amp *= 0.48;
+  }
+  return v;
+}
+
 /**
- * Layered distant mountain silhouettes around the horizon for massive Ghibli/Shinkai scale.
+ * Smooth, layered, rolling anime mountain range ring (replaces sharp ConeGeometry pyramids).
+ * Subdivided FBM-displaced ridge ribbon with painterly vertex colors:
+ * sunlit emerald/yellow-green slopes (#6eb846), deep teal crevices (#1d524c),
+ * and hazy distant blue-indigo peaks (#4d88c4).
  */
-function DistantMountains({ color }: { color: string }) {
-  const peaks = useMemo(
-    () =>
-      Array.from({ length: 16 }, (_, i) => {
-        const angle = (i / 16) * Math.PI * 2;
-        const r = 135 + (i % 3) * 14;
-        return {
-          x: Math.sin(angle) * r,
-          z: Math.cos(angle) * r,
-          sx: 28 + (i % 4) * 9,
-          sy: 34 + (i % 5) * 12,
-          sz: 24 + (i % 3) * 8,
-          rotY: i * 0.7,
-        };
-      }),
-    []
+function buildMountainRidgeRing(
+  innerR: number,
+  outerR: number,
+  maxHeight: number,
+  seed: number,
+  isFarLayer: boolean,
+  isNight: boolean
+): THREE.BufferGeometry {
+  const segTheta = isFarLayer ? 128 : 144;
+  const segRad = 12;
+  const vertCount = (segTheta + 1) * (segRad + 1);
+  const positions = new Float32Array(vertCount * 3);
+  const colors = new Float32Array(vertCount * 3);
+  const indices: number[] = [];
+
+  const cSunlit = new THREE.Color(isNight ? "#1a3c4a" : isFarLayer ? "#69a5d4" : "#6eb846");
+  const cCrevice = new THREE.Color(isNight ? "#0d1f33" : isFarLayer ? "#38689e" : "#1d524c");
+  const cPeak = new THREE.Color(isNight ? "#243b66" : "#4d88c4");
+  const tmp = new THREE.Color();
+
+  for (let it = 0; it <= segTheta; it++) {
+    const u = it / segTheta;
+    const angle = u * Math.PI * 2;
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+
+    // Keep eastern ocean horizon slightly lower/open so coastal vista gleams
+    const eastOpen = 0.28 + 0.72 * THREE.MathUtils.smoothstep(Math.abs(Math.atan2(sinA, cosA)) - 0.15, 0, 1.35);
+
+    const n1 = ridgeFbm(cosA * 2.2 + seed, sinA * 2.2 + seed * 0.7);
+    const n2 = ridgeFbm(cosA * 5.0 - seed * 0.4, sinA * 5.0 + seed);
+    const ridgeCrest = (0.35 + Math.pow(n1, 1.2) * 0.75 + n2 * 0.25) * maxHeight * eastOpen;
+
+    for (let ir = 0; ir <= segRad; ir++) {
+      const v = ir / segRad;
+      const r = THREE.MathUtils.lerp(innerR, outerR, v);
+      // Smooth rounded rolling profile (zero sharp cone spikes!)
+      const arch = Math.sin(v * Math.PI);
+      const slopeWave = ridgeFbm(cosA * 4.5 + v * 2.1 + seed, sinA * 4.5 + v * 1.9);
+      const y = arch * ridgeCrest * (0.72 + slopeWave * 0.42) - 3.5;
+
+      const idx = it * (segRad + 1) + ir;
+      positions[idx * 3] = cosA * r;
+      positions[idx * 3 + 1] = y;
+      positions[idx * 3 + 2] = sinA * r;
+
+      // Painterly vertex shading (sunlit slopes, deep teal crevices, hazy blue peaks)
+      const hNorm = THREE.MathUtils.clamp((y + 2) / Math.max(1, maxHeight * 0.92), 0, 1);
+      const sunFacing = THREE.MathUtils.clamp(cosA * 0.55 - sinA * 0.65 + 0.5, 0, 1);
+      const litFactor = THREE.MathUtils.clamp(sunFacing * 0.7 + slopeWave * 0.35, 0, 1);
+      tmp.copy(cCrevice).lerp(cSunlit, litFactor);
+      if (isFarLayer) {
+        tmp.lerp(cPeak, 0.35 + hNorm * 0.45);
+      } else {
+        tmp.lerp(cPeak, THREE.MathUtils.smoothstep(hNorm, 0.58, 1.0) * 0.68);
+      }
+      colors[idx * 3] = tmp.r;
+      colors[idx * 3 + 1] = tmp.g;
+      colors[idx * 3 + 2] = tmp.b;
+    }
+  }
+
+  for (let it = 0; it < segTheta; it++) {
+    for (let ir = 0; ir < segRad; ir++) {
+      const a = it * (segRad + 1) + ir;
+      const b = (it + 1) * (segRad + 1) + ir;
+      const c = a + 1;
+      const d = b + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function DistantMountains({ isNight }: { isNight: boolean }) {
+  const { nearGeo, farGeo } = useMemo(
+    () => ({
+      nearGeo: buildMountainRidgeRing(138, 225, 52, 3.1, false, isNight),
+      farGeo: buildMountainRidgeRing(210, 320, 78, 11.7, true, isNight),
+    }),
+    [isNight]
   );
+
+  useEffect(() => {
+    return () => {
+      nearGeo.dispose();
+      farGeo.dispose();
+    };
+  }, [nearGeo, farGeo]);
 
   return (
     <group>
-      {peaks.map((pk, i) => (
-        <mesh
-          key={i}
-          position={[pk.x, pk.sy * 0.35 - 4, pk.z]}
-          scale={[pk.sx, pk.sy, pk.sz]}
-          rotation={[0, pk.rotY, 0]}
-        >
-          <coneGeometry args={[1, 1.35, 5]} />
-          <meshStandardMaterial color={color} roughness={1} flatShading />
-        </mesh>
-      ))}
+      <mesh geometry={nearGeo} receiveShadow={false}>
+        <meshStandardMaterial vertexColors roughness={0.95} metalness={0.0} />
+      </mesh>
+      <mesh geometry={farGeo} receiveShadow={false}>
+        <meshStandardMaterial vertexColors roughness={0.98} metalness={0.0} />
+      </mesh>
     </group>
+  );
+}
+
+/**
+ * Dynamic follow-cam directional sun light so tight +/-55m PCFSoft shadows stay
+ * razor-sharp around the SUV / player across the entire 1600x1000 valley.
+ */
+function SunLightRig({
+  lightPos,
+  intensity,
+  color,
+  shadowSize,
+}: {
+  lightPos: [number, number, number];
+  intensity: number;
+  color: string;
+  shadowSize: number;
+}) {
+  const dirRef = useRef<THREE.DirectionalLight>(null);
+  const { scene } = useThree();
+  const sunOffset = useMemo(() => new THREE.Vector3(...lightPos), [lightPos]);
+  const targetObj = useMemo(() => new THREE.Object3D(), []);
+  const smoothTargetRef = useRef(new THREE.Vector3(0, 0, 0));
+
+  useEffect(() => {
+    scene.add(targetObj);
+    const d = dirRef.current;
+    if (d) {
+      d.target = targetObj;
+    }
+    return () => {
+      scene.remove(targetObj);
+    };
+  }, [scene, targetObj]);
+
+  useFrame((_, delta) => {
+    const d = dirRef.current;
+    if (!d) return;
+    const st = useBoatStore.getState();
+    const dt = Math.min(delta, 0.05);
+    const smooth = 1 - Math.exp(-8 * dt);
+
+    let tx = 0;
+    let ty = 0;
+    let tz = 0;
+    if (st.gamePhase === "HUB_FOREST") {
+      if (st.hubMode !== "ROAMING") {
+        tx = carPhysics.x;
+        ty = carPhysics.y;
+        tz = carPhysics.z;
+      } else {
+        tx = hubPlayerState.x;
+        ty = hubPlayerState.y;
+        tz = hubPlayerState.z;
+      }
+    }
+
+    const cur = smoothTargetRef.current;
+    cur.x += (tx - cur.x) * smooth;
+    cur.y += (ty - cur.y) * smooth;
+    cur.z += (tz - cur.z) * smooth;
+
+    targetObj.position.copy(cur);
+    targetObj.updateMatrixWorld();
+    d.position.set(cur.x + sunOffset.x, cur.y + sunOffset.y, cur.z + sunOffset.z);
+  });
+
+  return (
+    <directionalLight
+      ref={dirRef}
+      position={lightPos}
+      intensity={intensity}
+      color={color}
+      castShadow
+      shadow-mapSize={[shadowSize, shadowSize]}
+      shadow-camera-left={-75}
+      shadow-camera-right={75}
+      shadow-camera-top={75}
+      shadow-camera-bottom={-75}
+      shadow-camera-near={1}
+      shadow-camera-far={260}
+      shadow-bias={-0.0004}
+      shadow-normalBias={0.04}
+    />
   );
 }
 
@@ -240,9 +430,6 @@ function JaggedRock({
       <meshStandardMaterial
         color={color}
         map={rockPBR.map}
-        normalMap={rockPBR.normalMap}
-        normalScale={ROCK_NORMAL_SCALE}
-        roughnessMap={rockPBR.roughnessMap}
         roughness={0.95}
       />
     </mesh>
@@ -260,9 +447,6 @@ function OverheadTimberBridge({ bridge }: { bridge: ChunkBridge }) {
         <meshStandardMaterial
           color="#b8987c"
           map={bridgeWood.map}
-          normalMap={bridgeWood.normalMap}
-          normalScale={WOOD_NORMAL_SCALE}
-          roughnessMap={bridgeWood.roughnessMap}
           roughness={0.85}
         />
       </mesh>
@@ -322,9 +506,6 @@ function CanyonRockArch({ arch }: { arch: ChunkRockArch }) {
         <meshStandardMaterial
           color={color}
           map={archRock.map}
-          normalMap={archRock.normalMap}
-          normalScale={ROCK_NORMAL_SCALE}
-          roughnessMap={archRock.roughnessMap}
           roughness={0.96}
         />
       </mesh>
@@ -341,9 +522,6 @@ function CanyonRockArch({ arch }: { arch: ChunkRockArch }) {
           <meshStandardMaterial
             color={color}
             map={archRock.map}
-            normalMap={archRock.normalMap}
-            normalScale={ROCK_NORMAL_SCALE}
-            roughnessMap={archRock.roughnessMap}
             roughness={0.96}
           />
         </mesh>
@@ -432,9 +610,6 @@ function WoodenDock({ dock }: { dock: ChunkDock }) {
         <meshStandardMaterial
           color="#c8a684"
           map={dockWood.map}
-          normalMap={dockWood.normalMap}
-          normalScale={WOOD_NORMAL_SCALE}
-          roughnessMap={dockWood.roughnessMap}
           roughness={0.85}
         />
       </mesh>
@@ -1026,7 +1201,7 @@ export default function World() {
         ? preset.fogDensity.builder
         : preset.fogDensity.river;
   const fogDensity = isRaining ? baseDensity * 1.38 : baseDensity;
-  const shadowSize = quality === "lite" ? 512 : 1024;
+  const shadowSize = quality === "lite" ? 1024 : 2048;
   const waterTexSize = quality === "lite" ? 256 : 512;
   const discPos = useMemo<[number, number, number]>(() => {
     const v = new THREE.Vector3(...preset.lightPos).normalize().multiplyScalar(175);
@@ -1042,24 +1217,20 @@ export default function World() {
       <GlidingBirds />
       <FloatingPetals />
 
-      {/* Crisp luminous Sun / Moon disc */}
-      <mesh position={discPos}>
-        <sphereGeometry args={[isNight ? 10 : 18, 20, 20]} />
-        <meshBasicMaterial color={preset.sunDiscColor} toneMapped={false} fog={false} />
-      </mesh>
+      {/* Luminous Moon disc at Night (Day/Sunset sun disc renders seamlessly inside AnimeSkyDome!) */}
+      {isNight && (
+        <mesh position={discPos}>
+          <sphereGeometry args={[10, 20, 20]} />
+          <meshBasicMaterial color={preset.sunDiscColor} toneMapped={false} fog={false} />
+        </mesh>
+      )}
 
       {gamePhase === "HUB_FOREST" ? (
-        <group scale={[6.2, 4.2, 4.5]}>
-          <DistantMountains
-            color={isNight ? "#1a2040" : timeOfDay === "sunset" ? "#6d7d96" : "#5e9ec4"}
-          />
+        <group scale={[4.2, 3.1, 3.6]}>
+          <DistantMountains isNight={isNight} />
         </group>
       ) : (
-        <DistantMountains
-          color={
-            isNight ? "#122645" : timeOfDay === "sunset" ? "#6f809c" : "#4f9b9e"
-          }
-        />
+        <DistantMountains isNight={isNight} />
       )}
 
       <EnvErrorBoundary>
@@ -1077,20 +1248,11 @@ export default function World() {
         groundColor={preset.hemiGround}
         intensity={preset.hemiIntensity}
       />
-      <directionalLight
-        position={preset.lightPos}
+      <SunLightRig
+        lightPos={preset.lightPos}
         intensity={preset.lightIntensity}
         color={preset.lightColor}
-        castShadow
-        shadow-mapSize={[shadowSize, shadowSize]}
-        shadow-camera-left={-42}
-        shadow-camera-right={42}
-        shadow-camera-top={42}
-        shadow-camera-bottom={-42}
-        shadow-camera-near={1}
-        shadow-camera-far={180}
-        shadow-bias={-0.0005}
-        shadow-normalBias={0.04}
+        shadowSize={shadowSize}
       />
 
       {isNight && <Stars radius={125} depth={45} count={3200} factor={4} fade />}

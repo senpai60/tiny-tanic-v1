@@ -2,53 +2,18 @@ import { useMemo } from "react";
 import { useTexture } from "@react-three/drei";
 import * as THREE from "three";
 
-export interface PBRMapSet {
+export interface AnimeSurfaceSet {
   map: THREE.Texture;
-  normalMap: THREE.Texture;
-  roughnessMap: THREE.Texture;
+  normalMap?: undefined;
+  roughnessMap?: THREE.Texture;
 }
 
-const WOOD_PATHS = [
-  "/textures/wood_diff.jpg",
-  "/textures/wood_nor.jpg",
-  "/textures/wood_rough.jpg",
-] as const;
-
-const ROCK_PATHS = [
-  "/textures/rock_diff.jpg",
-  "/textures/rock_nor.jpg",
-  "/textures/rock_rough.jpg",
-] as const;
-
-const GROUND_PATHS = [
-  "/textures/ground_diff.jpg",
-  "/textures/ground_nor.jpg",
-  "/textures/ground_rough.jpg",
-] as const;
-
-const SAND_PATHS = [
-  "/textures/sand_diff.jpg",
-  "/textures/sand_nor.jpg",
-  "/textures/sand_rough.jpg",
-] as const;
-
-const ASPHALT_PATHS = [
-  "/textures/asphalt_diff.jpg",
-  "/textures/asphalt_nor.jpg",
-  "/textures/asphalt_rough.jpg",
-] as const;
-
-const GRAVEL_PATHS = [
-  "/textures/gravel_diff.jpg",
-  "/textures/gravel_nor.jpg",
-  "/textures/gravel_rough.jpg",
-] as const;
-
-const PAVING_PATHS = [
-  "/textures/paving_diff.jpg",
-  "/textures/paving_nor.jpg",
-  "/textures/paving_rough.jpg",
-] as const;
+const GRASS_DIFF_PATH = "/textures/grass_painted_diff.webp";
+const GRASS_ROUGH_PATH = "/textures/grass_painted_rough.webp";
+const ASPHALT_DIFF_PATH = "/textures/asphalt_anime_diff.webp";
+const SAND_DIFF_PATH = "/textures/sand_anime_diff.webp";
+const ROCK_DIFF_PATH = "/textures/rock_anime_diff.webp";
+const PLASTER_DIFF_PATH = "/textures/plaster_wall_diff.webp";
 
 function cloneMap(
   src: THREE.Texture,
@@ -66,53 +31,57 @@ function cloneMap(
   return tex;
 }
 
-function useTiledPBR(
-  paths: readonly [string, string, string],
-  rx: number,
-  ry: number
-): PBRMapSet {
-  const [diff, nor, rough] = useTexture([...paths]);
+function useSingleMap(path: string, rx: number, ry: number): AnimeSurfaceSet {
+  const diff = useTexture(path);
   return useMemo(
     () => ({
       map: cloneMap(diff, true, rx, ry),
-      normalMap: cloneMap(nor, false, rx, ry),
-      roughnessMap: cloneMap(rough, false, rx, ry),
     }),
-    [diff, nor, rough, rx, ry]
+    [diff, rx, ry]
   );
 }
 
 /**
- * Shared cached local 1K PBR texture hooks (from /public/textures/).
- * Underlying image bitmaps are loaded once by drei's useTexture cache;
- * each call clones lightweight Texture wrappers so repeat tiling never clashes.
+ * Shared cached Ghibli painted .webp surface hooks (from /public/textures/).
+ * Zero missing .jpg or _nor requests!
  */
-export function useWoodPBR(rx = 1, ry = 1): PBRMapSet {
-  return useTiledPBR(WOOD_PATHS, rx, ry);
+export function useGroundPBR(rx = 24, ry = 32): AnimeSurfaceSet {
+  const [diff, rough] = useTexture([GRASS_DIFF_PATH, GRASS_ROUGH_PATH]);
+  return useMemo(
+    () => ({
+      map: cloneMap(diff, true, rx, ry),
+      roughnessMap: cloneMap(rough, false, rx, ry),
+    }),
+    [diff, rough, rx, ry]
+  );
 }
 
-export function useRockPBR(rx = 2, ry = 2): PBRMapSet {
-  return useTiledPBR(ROCK_PATHS, rx, ry);
+export function useAsphaltPBR(rx = 1, ry = 1): AnimeSurfaceSet {
+  return useSingleMap(ASPHALT_DIFF_PATH, rx, ry);
 }
 
-export function useGroundPBR(rx = 24, ry = 32): PBRMapSet {
-  return useTiledPBR(GROUND_PATHS, rx, ry);
+export function useSandPBR(rx = 32, ry = 32): AnimeSurfaceSet {
+  return useSingleMap(SAND_DIFF_PATH, rx, ry);
 }
 
-export function useSandPBR(rx = 32, ry = 32): PBRMapSet {
-  return useTiledPBR(SAND_PATHS, rx, ry);
+export function useRockPBR(rx = 2, ry = 2): AnimeSurfaceSet {
+  return useSingleMap(ROCK_DIFF_PATH, rx, ry);
 }
 
-export function useAsphaltPBR(rx = 1, ry = 1): PBRMapSet {
-  return useTiledPBR(ASPHALT_PATHS, rx, ry);
+export function useGravelPBR(rx = 1, ry = 1): AnimeSurfaceSet {
+  return useSingleMap(SAND_DIFF_PATH, rx, ry);
 }
 
-export function useGravelPBR(rx = 1, ry = 1): PBRMapSet {
-  return useTiledPBR(GRAVEL_PATHS, rx, ry);
+export function usePlasterPBR(rx = 1, ry = 1): AnimeSurfaceSet {
+  return useSingleMap(PLASTER_DIFF_PATH, rx, ry);
 }
 
-export function usePavingPBR(rx = 3, ry = 3): PBRMapSet {
-  return useTiledPBR(PAVING_PATHS, rx, ry);
+export function useWoodPBR(rx = 1, ry = 1): AnimeSurfaceSet {
+  return useSingleMap(PLASTER_DIFF_PATH, rx, ry);
+}
+
+export function usePavingPBR(rx = 3, ry = 3): AnimeSurfaceSet {
+  return useSingleMap(PLASTER_DIFF_PATH, rx, ry);
 }
 
 export function usePBRTextures() {
@@ -122,10 +91,6 @@ export function usePBRTextures() {
   return { wood, rock, ground };
 }
 
-/**
- * Gently lifts dark boat wood swatches before multiplying against the real wood photo
- * so planks keep rich grain readability under Sunset & Night lighting.
- */
 export function brightenWoodTint(hex: string): string {
   const c = new THREE.Color(hex);
   const lift = new THREE.Color("#f5ece0");
@@ -133,10 +98,11 @@ export function brightenWoodTint(hex: string): string {
   return `#${c.getHexString()}`;
 }
 
-export const WOOD_NORMAL_SCALE = new THREE.Vector2(0.7, 0.7);
-export const ROCK_NORMAL_SCALE = new THREE.Vector2(1.0, 1.0);
-export const GROUND_NORMAL_SCALE = new THREE.Vector2(0.85, 0.85);
-export const SAND_NORMAL_SCALE = new THREE.Vector2(0.65, 0.65);
-export const ASPHALT_NORMAL_SCALE = new THREE.Vector2(0.75, 0.75);
-export const GRAVEL_NORMAL_SCALE = new THREE.Vector2(0.9, 0.9);
-export const PAVING_NORMAL_SCALE = new THREE.Vector2(0.8, 0.8);
+// Preserved as undefined so no consumer binds missing normal maps
+export const WOOD_NORMAL_SCALE = undefined;
+export const ROCK_NORMAL_SCALE = undefined;
+export const GROUND_NORMAL_SCALE = undefined;
+export const SAND_NORMAL_SCALE = undefined;
+export const ASPHALT_NORMAL_SCALE = undefined;
+export const GRAVEL_NORMAL_SCALE = undefined;
+export const PAVING_NORMAL_SCALE = undefined;
