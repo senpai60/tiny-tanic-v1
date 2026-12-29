@@ -13,6 +13,7 @@ import { AnimeWaterOcean } from "../../../world/AnimeWater";
 import CoastalSlopeTown from "../../../world/CoastalSlopeTown";
 import DynamicGhibliGrass from "../../../world/DynamicGhibliGrass";
 import ForestTerrain from "../../../world/ForestTerrain";
+import GhibliRailway from "../../../world/GhibliRailway";
 import RoadSystem from "../../../world/RoadSystem";
 import TownCorridor from "../../../world/TownCorridor";
 import TownProps from "../../../world/TownProps";
@@ -401,6 +402,9 @@ export default function ForestHub() {
 
       {/* Kamakura/Ghibli coastal slope town descending from the SE turbine ridge toward the ocean */}
       <CoastalSlopeTown />
+
+      {/* Scenic closed-loop railway & painted crimson-cream Ghibli locomotive engine */}
+      <GhibliRailway />
 
       {/* Developer-Only 3D World Editor camera + gizmos */}
       {editorActive && (

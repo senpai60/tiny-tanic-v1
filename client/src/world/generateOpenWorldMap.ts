@@ -400,7 +400,7 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
     },
     {
       id: "waterfall-trail",
-      points: [[115, 18, -120], [85, 12, -270], [135, 5, -345]],
+      points: [[155, 23, -85], [115, 18, -120], [85, 12, -270], [135, 5, -345]],
       width: 7.5,
       surface: "gravel",
       leftEdge: "none",
@@ -409,7 +409,7 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
     },
     {
       id: "west-mountain-trail",
-      points: [[-455, 4.5, 45], [-580, 16, -140], [-530, 28, -230]],
+      points: [[-415, 5.0, 145], [-455, 4.5, 45], [-580, 16, -140], [-530, 28, -230]],
       width: 7.5,
       surface: "gravel",
       leftEdge: "none",
@@ -503,6 +503,38 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
   base.terrain.heights = applyTerrainBrush(base, 184, 90, 24, 1.0, "flatten", 15.0);
   base.terrain.heights = applyTerrainBrush(base, 505, -215, 28, 1.0, "flatten", 2.0);
   base.terrain.heights = applyTerrainBrush(base, 515, -95, 22, 1.0, "flatten", 1.8);
+
+  // RE-CARVE continuous Wisteria River, Waterfall Pool & Town Stream beds AFTER road carving
+  // so green road embankments NEVER bury the rivers into floating disconnected blue islands!
+  // Road ribbons/bridges cleanly span overhead above the water.
+  for (let iz = 0; iz <= segmentsZ; iz++) {
+    const wz = -halfZ + iz * stepZ;
+    for (let ix = 0; ix <= segmentsX; ix++) {
+      const wx = -halfX + ix * stepX;
+      const idx = iz * stride + ix;
+      let h = base.terrain.heights[idx];
+
+      const rDist = minDistToPolyline(wx, wz, wisteriaSamples);
+      if (rDist < 28) {
+        const s = Math.max(0, Math.min(1, (rDist - 15) / 13));
+        const k = s * s * (3 - 2 * s);
+        h = Math.min(h, -2.2 * (1 - k) + h * k);
+      }
+      const poolD = Math.hypot(wx - 176, wz + 330);
+      if (poolD < 48) {
+        const s = Math.max(0, Math.min(1, (poolD - 30) / 18));
+        const k = s * s * (3 - 2 * s);
+        h = Math.min(h, -2.4 * (1 - k) + h * k);
+      }
+      const sDist = minDistToPolyline(wx, wz, streamSamples);
+      if (sDist < 17) {
+        const s = Math.max(0, Math.min(1, (sDist - 8.5) / 8.5));
+        const k = s * s * (3 - 2 * s);
+        h = Math.min(h, -0.4 * (1 - k) + h * k);
+      }
+      base.terrain.heights[idx] = round2(h);
+    }
+  }
 
   // Crisp seawall drop directly east of coastal-road along Umihama oceanfront (Z = -60..+160)
   // so ZERO stray green lawn ever blocks the ocean behind the seaside promenade & railing!

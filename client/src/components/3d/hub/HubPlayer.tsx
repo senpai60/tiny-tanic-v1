@@ -4,6 +4,7 @@ import { Html } from "@react-three/drei";
 import * as THREE from "three";
 import { useForestMapStore } from "../../../store/useForestMapStore";
 import { resolveObstaclePush } from "../../../world/obstacleColliders";
+import { sampleDrivableSurface } from "../../../world/colliderRegistry";
 import { getSurfaceHeight, getTerrainDims, getTerrainNormal } from "../../../world/terrainUtils";
 import { emitPlayerMove } from "../../../network/socketClient";
 import {
@@ -29,6 +30,20 @@ const WALK_SPEED = 4.6;
 const RUN_SPEED = 7.4;
 const CAR_INTERACT_RADIUS = 3.8;
 const MOVE_SEND_MS = 50;
+
+const _tmpSurfNorm = new THREE.Vector3();
+
+function getGroundedY(
+  x: number,
+  z: number,
+  lastY: number,
+  mapData: ReturnType<typeof useForestMapStore.getState>["mapData"]
+): number {
+  const fallback = getSurfaceHeight(x, z, mapData);
+  const rayStart = Math.max(lastY, fallback) + 3.0;
+  const hit = sampleDrivableSurface(x, z, rayStart, 8.0, fallback, _tmpSurfNorm);
+  return hit.hit ? hit.y : fallback;
+}
 
 function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
   const photoMode = useBoatStore((state) => state.photoMode);
@@ -71,11 +86,11 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
       const targetY =
         typeof target.localY === "number" && target.localY !== 0
           ? target.localY
-          : getSurfaceHeight(nx, nz, mapData);
+          : getGroundedY(nx, nz, curRef.current.y, mapData);
       groundY = THREE.MathUtils.lerp(curRef.current.y, targetY, a);
       curRef.current.y = groundY;
     } else {
-      groundY = getSurfaceHeight(curRef.current.x, curRef.current.z, mapData);
+      groundY = getGroundedY(curRef.current.x, curRef.current.z, curRef.current.y, mapData);
       curRef.current.y = groundY;
     }
 
@@ -450,7 +465,7 @@ export default function HubPlayer() {
       const dockBaseY = Math.max(0.2, getSurfaceHeight(riverDock.x, riverDock.z, mapData));
       const groundY = onPier
         ? dockBaseY + 0.27
-        : getSurfaceHeight(hubPlayerState.x, hubPlayerState.z, mapData);
+        : getGroundedY(hubPlayerState.x, hubPlayerState.z, hubPlayerState.y, mapData);
       hubPlayerState.y = groundY;
 
       if (rootRef.current) {

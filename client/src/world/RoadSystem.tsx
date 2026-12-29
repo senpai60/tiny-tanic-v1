@@ -725,7 +725,7 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
       for (let oi = 0; oi < allSampled.length; oi++) {
         if (oi === ownerIdx) continue;
         const other = allSampled[oi];
-        const minClear = other.road.width * 0.65 + 4.0;
+        const minClear = other.road.width * 0.68 + 5.2;
         for (let k = 0; k < other.pts.length; k++) {
           const op = other.pts[k];
           if (Math.hypot(x - op.x, z - op.z) < minClear) return true;
@@ -733,6 +733,11 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
       }
       return false;
     };
+
+    // Hide coastal-road's east-side W-beam guardrail along Umihama Seaside Promenade
+    // (Z = -66..+124) where our crisp white-and-blue Japanese picket railing already sits!
+    const inPromenadeGuardrailZone = (roadId: string, x: number, z: number, roadMidX: number) =>
+      roadId === "coastal-road" && z >= -66 && z <= 124 && x > roadMidX;
 
     for (let a = 0; a < allSampled.length; a++) {
       for (let b = a + 1; b < allSampled.length; b++) {
@@ -742,14 +747,15 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
           const pa = ga.pts[i];
           for (let j = 0; j < gb.pts.length; j += 2) {
             const pb = gb.pts[j];
-            if (Math.hypot(pa.x - pb.x, pa.z - pb.z) < 8.5) {
+            if (Math.hypot(pa.x - pb.x, pa.z - pb.z) < 7.5) {
               const mx = (pa.x + pb.x) / 2;
               const mz = (pa.z + pb.z) / 2;
               if (!junc.some((existing) => Math.hypot(existing.x - mx, existing.z - mz) < 16)) {
-                const rad = Math.max(ga.road.width, gb.road.width) * 0.72 + 1.8;
+                // Tight clean intersection pad matching road width (never swallows seaside promenade!)
+                const rad = Math.max(ga.road.width, gb.road.width) * 0.52 + 0.4;
                 junc.push({
                   x: mx,
-                  y: Math.max((pa.y + pb.y) / 2, getRawTerrainHeight(mx, mz, mapData)) + 0.06,
+                  y: Math.max((pa.y + pb.y) / 2, getRawTerrainHeight(mx, mz, mapData)) - 0.025,
                   z: mz,
                   r: rad,
                 });
@@ -783,7 +789,7 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
 
         const lx = midX - a.nx * off;
         const lz = midZ - a.nz * off;
-        if (!hitsAnyOtherRoad(lx, lz, rIdx)) {
+        if (!hitsAnyOtherRoad(lx, lz, rIdx) && !inPromenadeGuardrailZone(road.id, lx, lz, midX)) {
           if (road.leftEdge === "guardrail") {
             gr.push({ x: lx, y: midY - 0.04, z: lz, rotY: rotX });
           } else if (road.leftEdge === "stone_wall") {
@@ -799,7 +805,7 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
 
         const rx = midX + a.nx * off;
         const rz = midZ + a.nz * off;
-        if (!hitsAnyOtherRoad(rx, rz, rIdx)) {
+        if (!hitsAnyOtherRoad(rx, rz, rIdx) && !inPromenadeGuardrailZone(road.id, rx, rz, midX)) {
           if (road.rightEdge === "guardrail") {
             gr.push({ x: rx, y: midY - 0.04, z: rz, rotY: rotX + Math.PI });
           } else if (road.rightEdge === "stone_wall") {

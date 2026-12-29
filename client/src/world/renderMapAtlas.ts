@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { TOWN_STREAM_POINTS, WISTERIA_RIVER_POINTS } from "./generateOpenWorldMap";
+import { RAILWAY_WAYPOINTS } from "./railwayData";
 import { getTerrainDims, getTerrainHeight, sampleRoadSpline } from "./terrainUtils";
 import type { ForestMapData } from "./terrainUtils";
 
@@ -285,7 +286,30 @@ export function getMapAtlas(
     }
   }
 
-  // 8. Wind Turbine icons on the high ridges
+  // 8. Scenic Ghibli Railway loop (crisp magenta-crimson tie track matching user's route!)
+  const railCurve = new THREE.CatmullRomCurve3(
+    RAILWAY_WAYPOINTS.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+    true,
+    "catmullrom",
+    0.5
+  );
+  const railPts = railCurve.getPoints(180);
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  railPts.forEach((p, i) => (i === 0 ? ctx.moveTo(toX(p.x), toY(p.z)) : ctx.lineTo(toX(p.x), toY(p.z))));
+  ctx.closePath();
+  ctx.strokeStyle = "#3b2323";
+  ctx.lineWidth = 6.5;
+  ctx.stroke();
+  ctx.strokeStyle = "#f4e6cf";
+  ctx.lineWidth = 2.6;
+  ctx.setLineDash([8, 8]);
+  ctx.stroke();
+  ctx.restore();
+
+  // 9. Wind Turbine icons on the high ridges
   for (const [tx, tz] of TURBINE_COORDS) {
     const px = toX(tx);
     const py = toY(tz);

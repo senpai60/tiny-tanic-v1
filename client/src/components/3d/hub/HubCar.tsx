@@ -16,14 +16,9 @@ import { getSurfaceHeight, getTerrainDims, getTerrainHeight, getTerrainNormal } 
 import { WETNESS_UNIFORM } from "../../../world/wetRoadShader";
 import { StylizedCharacterMesh } from "../parts/Character";
 
-// Unity-style 4-wheel raycast suspension constants (60Hz fixed-timestep rigid body)
-const FIXED_DT = 1 / 60;
-const GRAVITY = 14.5;
-const SUSP_REST_LEN = 0.48;
-const SUSP_MAX_TRAVEL = 0.24;
-const SUSP_SPRING_K = 46.0;
-const SUSP_DAMPER_C = 9.2; // ~0.94 critical damping -> silky, weighty SUV coil-spring feel
-const ARCH_LOCAL_Y = 0.70; // Exact equilibrium: archY - groundY = (0.48 + 0.38) - 0.164 = 0.696 -> carY == groundY!
+// Exact 4-wheel surface-locked chassis & suspension constants (tires ALWAYS kiss road/bridge/ground!)
+const WHEELBASE = 2.62; // Distance between front (-1.42) & rear (+1.20) axles
+const TRACK_W = 1.58;   // Distance between left (-0.79) & right (+0.79) wheels
 const WHEEL_MOUNTS: ReadonlyArray<readonly [number, number]> = [
   [-0.79, -1.42], // FL (HubCar local: -X left, -Z front)
   [0.79, -1.42],  // FR (+X right, -Z front)
@@ -524,11 +519,8 @@ export default function HubCar() {
   const wheelSteerRef = useRef(0);
   const wheelOffsetsRef = useRef<[number, number, number, number]>([0, 0, 0, 0]);
   const wheelRadiusRef = useRef(WHEEL_RADIUS);
-  const prevCompRef = useRef<[number, number, number, number]>([0, 0, 0, 0]);
-  const velYRef = useRef(0);
-  const pitchVelRef = useRef(0);
-  const rollVelRef = useRef(0);
-  const accumRef = useRef(0);
+  const wheelGroundRef = useRef<[number, number, number, number]>([0, 0, 0, 0]);
+  const isFirstGroundSnapRef = useRef(true);
   const hitNormalRef = useRef(new THREE.Vector3(0, 1, 0));
   const brakingRef = useRef(false);
   const pitchRef = useRef(0);
@@ -713,105 +705,57 @@ export default function HubCar() {
         }
       }
 
-      // Fixed-timestep 60Hz Unity-style 4-Wheel Raycast Rigid-Body Suspension (Hooke's law F = k*x + c*v)
-      accumRef.current = Math.min(accumRef.current + dt, FIXED_DT * 4);
-      const wRadius = wheelRadiusRef.current;
+      // ------------------------------------------------------------------
+      // EXACT 4-TIRE SURFACE-LOCKED CHASSIS & SUSPENSION (NEVER FLOATS!)
+      // Samples real road/bridge/terrain height directly under ALL 4 tires.
+      // ------------------------------------------------------------------
       const sinY = Math.sin(carPhysics.rotY);
       const cosY = Math.cos(carPhysics.rotY);
       const hitNorm = hitNormalRef.current;
+      const wg = wheelGroundRef.current;
 
-      while (accumRef.current >= FIXED_DT) {
-        accumRef.current -= FIXED_DT;
-        let totalUpForce = 0;
-        let pitchTorque = 0;
-        let rollTorque = 0;
-        let groundedCount = 0;
-        let highestFloorClamp = -Infinity;
+      for (let wi = 0; wi < 4; wi++) {
+        const [lx, lz] = WHEEL_MOUNTS[wi];
+        const wx = carPhysics.x + lx * cosY + lz * sinY;
+        const wz = carPhysics.z - lx * sinY + lz * cosY;
+        const fallbackY = getSurfaceHeight(wx, wz, mapData);
+        // Tall raycast window (+4.5m -> 14m down) guarantees hitting sloped roads & bridges cleanly!
+        const rayStart = Math.max(carPhysics.y, fallbackY) + 4.5;
+        const surf = sampleDrivableSurface(wx, wz, rayStart, 14.0, fallbackY, hitNorm);
+        wg[wi] = surf.hit ? surf.y : fallbackY;
+      }
 
-        for (let wi = 0; wi < 4; wi++) {
-          const [lx, lz] = WHEEL_MOUNTS[wi];
-          const wx = carPhysics.x + lx * cosY + lz * sinY;
-          const wz = carPhysics.z - lx * sinY + lz * cosY;
-          // Local arch height taking current chassis pitch & roll into account
-          const archY =
-            carPhysics.y +
-            ARCH_LOCAL_Y +
-            lz * Math.sin(-carPhysics.pitch) +
-            lx * Math.sin(carPhysics.roll);
+      const frontAvgY = (wg[0] + wg[1]) * 0.5;
+      const rearAvgY = (wg[2] + wg[3]) * 0.5;
+      const leftAvgY = (wg[0] + wg[2]) * 0.5;
+      const rightAvgY = (wg[1] + wg[3]) * 0.5;
+      const avgY = (frontAvgY + rearAvgY) * 0.5;
 
-          const maxRay = SUSP_REST_LEN + wRadius + 1.2;
-          const fallbackY = getSurfaceHeight(wx, wz, mapData);
-          const surf = sampleDrivableSurface(wx, wz, archY + 0.55, maxRay + 0.55, fallbackY, hitNorm);
-          const groundY = surf.y;
+      // Exact slope plane angles matching Three.js +Y-up right-handed axes:
+      // front (-Z) higher -> pitch > 0 ; right (+X) higher -> roll > 0
+      const targetPitch = THREE.MathUtils.clamp(Math.atan2(frontAvgY - rearAvgY, WHEELBASE), -0.65, 0.65);
+      const targetRoll = THREE.MathUtils.clamp(Math.atan2(rightAvgY - leftAvgY, TRACK_W), -0.50, 0.50);
 
-          // Distance from arch mount to ground surface
-          const distFromArch = archY - groundY;
-          const restContactDist = SUSP_REST_LEN + wRadius;
-          const rawComp = restContactDist - distFromArch;
+      if (isFirstGroundSnapRef.current) {
+        carPhysics.y = avgY;
+        carPhysics.pitch = targetPitch;
+        carPhysics.roll = targetRoll;
+        isFirstGroundSnapRef.current = false;
+      } else {
+        // High-stiffness tracking keeps tires glued firmly onto steep crests & dips
+        carPhysics.y = damp(carPhysics.y, avgY, 26, dt);
+        carPhysics.pitch = damp(carPhysics.pitch, targetPitch, 20, dt);
+        carPhysics.roll = damp(carPhysics.roll, targetRoll, 20, dt);
+      }
 
-          if (surf.hit && rawComp >= 0) {
-            const comp = Math.min(SUSP_MAX_TRAVEL + 0.14, rawComp);
-            const compVel = (comp - prevCompRef.current[wi]) / FIXED_DT;
-            prevCompRef.current[wi] = comp;
-
-            const springF = Math.max(0, SUSP_SPRING_K * comp + SUSP_DAMPER_C * compVel);
-            totalUpForce += springF;
-            // Pitch torque: front (-lz) pushing up tilts nose up (+rotation.x)
-            pitchTorque += -lz * springF * 0.42;
-            // Roll torque: left (-lx) pushing up lifts left side (-rotation.z)
-            rollTorque += lx * springF * 0.48;
-            groundedCount++;
-
-            // Hard bottom-out clamp prevents sinking through bridges or steep terrain seams
-            const minBodyY = groundY - 0.18;
-            if (minBodyY > highestFloorClamp) highestFloorClamp = minBodyY;
-
-            // Visual wheel offset relative to equilibrium compression (0.164m) -> tires sit flush!
-            wheelOffsetsRef.current[wi] = Math.max(-0.14, Math.min(0.18, comp - 0.164));
-          } else {
-            prevCompRef.current[wi] = 0;
-            // Natural wheel droop while airborne!
-            wheelOffsetsRef.current[wi] = -0.16;
-          }
-        }
-
-        // Rigid-body vertical integration (real gravity + airborne arcs + damped spring landing)
-        const accelY = totalUpForce * 0.48 - GRAVITY;
-        velYRef.current += accelY * FIXED_DT;
-        velYRef.current *= groundedCount > 0 ? 0.94 : 0.992;
-        carPhysics.y += velYRef.current * FIXED_DT;
-
-        if (highestFloorClamp > -Infinity && carPhysics.y < highestFloorClamp) {
-          carPhysics.y = highestFloorClamp;
-          if (velYRef.current < 0) velYRef.current *= -0.12;
-        }
-
-        // 4-Corner + Center Chassis Floor Depenetration Check (SUV can NEVER sink halfway into hills!)
-        const checkCorners: ReadonlyArray<readonly [number, number]> = [
-          [-0.85, -1.55],
-          [0.85,  -1.55],
-          [-0.85,  1.35],
-          [0.85,   1.35],
-          [0.0,    0.0],
-        ];
-        let floorLift = -Infinity;
-        for (let ci = 0; ci < checkCorners.length; ci++) {
-          const [clx, clz] = checkCorners[ci];
-          const cx = carPhysics.x + clx * cosY + clz * sinY;
-          const cz = carPhysics.z - clx * sinY + clz * cosY;
-          const minSafeY = getTerrainHeight(cx, cz, mapData) - 0.10;
-          if (minSafeY > floorLift) floorLift = minSafeY;
-        }
-        if (carPhysics.y < floorLift) {
-          carPhysics.y += (floorLift - carPhysics.y) * 0.65;
-          if (velYRef.current < 0) velYRef.current = 0;
-        }
-
-        // Real angular pitch/roll integration with spring-damper self-stabilization
-        pitchVelRef.current += (pitchTorque * 0.085 - carPhysics.pitch * 6.5 - pitchVelRef.current * 4.8) * FIXED_DT;
-        rollVelRef.current += (rollTorque * 0.085 - carPhysics.roll * 7.0 - rollVelRef.current * 5.2) * FIXED_DT;
-        carPhysics.pitch = Math.max(-0.34, Math.min(0.34, carPhysics.pitch + pitchVelRef.current * FIXED_DT));
-        carPhysics.roll = Math.max(-0.28, Math.min(0.28, carPhysics.roll + rollVelRef.current * FIXED_DT));
+      // Per-wheel independent articulation: each tire bottom kisses its exact sampled ground point!
+      const sinP = Math.sin(carPhysics.pitch);
+      const sinRoll = Math.sin(carPhysics.roll);
+      for (let wi = 0; wi < 4; wi++) {
+        const [lx, lz] = WHEEL_MOUNTS[wi];
+        const expectedTireBottomY = carPhysics.y + lx * sinRoll - lz * sinP;
+        const delta = wg[wi] - expectedTireBottomY;
+        wheelOffsetsRef.current[wi] = Math.max(-0.32, Math.min(0.32, delta));
       }
 
       remoteCarRef.x = carPhysics.x;
@@ -850,11 +794,54 @@ export default function HubCar() {
       carPhysics.speed += (remoteCarRef.speed - carPhysics.speed) * a;
       carPhysics.steerAngle = damp(carPhysics.steerAngle, remoteCarRef.steerAngle, 10, dt);
     } else {
+      // PARKED CAR: keep ALL 4 tires strictly planted on the road/hill slope too! (NEVER freezes mid-air!)
       steerInputSmoothRef.current = damp(steerInputSmoothRef.current, 0, 5.0, dt);
       yawRateRef.current = damp(yawRateRef.current, 0, 5.0, dt);
       carPhysics.speed = damp(carPhysics.speed, 0, CAR_DRAG * 1.4, dt);
       carPhysics.steerAngle = damp(carPhysics.steerAngle, 0, 6.0, dt);
-      carPhysics.y = damp(carPhysics.y, getSurfaceHeight(carPhysics.x, carPhysics.z, mapData), 8.0, dt);
+
+      const sinY = Math.sin(carPhysics.rotY);
+      const cosY = Math.cos(carPhysics.rotY);
+      const hitNorm = hitNormalRef.current;
+      const wg = wheelGroundRef.current;
+
+      for (let wi = 0; wi < 4; wi++) {
+        const [lx, lz] = WHEEL_MOUNTS[wi];
+        const wx = carPhysics.x + lx * cosY + lz * sinY;
+        const wz = carPhysics.z - lx * sinY + lz * cosY;
+        const fallbackY = getSurfaceHeight(wx, wz, mapData);
+        const rayStart = Math.max(carPhysics.y, fallbackY) + 4.5;
+        const surf = sampleDrivableSurface(wx, wz, rayStart, 14.0, fallbackY, hitNorm);
+        wg[wi] = surf.hit ? surf.y : fallbackY;
+      }
+
+      const frontAvgY = (wg[0] + wg[1]) * 0.5;
+      const rearAvgY = (wg[2] + wg[3]) * 0.5;
+      const leftAvgY = (wg[0] + wg[2]) * 0.5;
+      const rightAvgY = (wg[1] + wg[3]) * 0.5;
+      const avgY = (frontAvgY + rearAvgY) * 0.5;
+      const targetPitch = THREE.MathUtils.clamp(Math.atan2(frontAvgY - rearAvgY, WHEELBASE), -0.65, 0.65);
+      const targetRoll = THREE.MathUtils.clamp(Math.atan2(rightAvgY - leftAvgY, TRACK_W), -0.50, 0.50);
+
+      if (isFirstGroundSnapRef.current) {
+        carPhysics.y = avgY;
+        carPhysics.pitch = targetPitch;
+        carPhysics.roll = targetRoll;
+        isFirstGroundSnapRef.current = false;
+      } else {
+        carPhysics.y = damp(carPhysics.y, avgY, 22, dt);
+        carPhysics.pitch = damp(carPhysics.pitch, targetPitch, 18, dt);
+        carPhysics.roll = damp(carPhysics.roll, targetRoll, 18, dt);
+      }
+
+      const sinP = Math.sin(carPhysics.pitch);
+      const sinR = Math.sin(carPhysics.roll);
+      for (let wi = 0; wi < 4; wi++) {
+        const [lx, lz] = WHEEL_MOUNTS[wi];
+        const expectedTireBottomY = carPhysics.y + lx * sinR - lz * sinP;
+        const delta = wg[wi] - expectedTireBottomY;
+        wheelOffsetsRef.current[wi] = Math.max(-0.32, Math.min(0.32, delta));
+      }
     }
 
     // Because hero_suv.glb is rotated Math.PI on Y, forward travel (+Z in GLB local) rolls by +rotation.x
@@ -886,6 +873,7 @@ export default function HubCar() {
     rollRef.current = damp(rollRef.current, suspRoll, 4.2, dt);
 
     if (chassisRef.current) {
+      chassisRef.current.rotation.order = "YXZ";
       chassisRef.current.rotation.x = carPhysics.pitch + pitchRef.current;
       chassisRef.current.rotation.z = carPhysics.roll + rollRef.current;
     }
@@ -930,8 +918,8 @@ export default function HubCar() {
 
   return (
     <group ref={carRef} position={[carPhysics.x, 0, carPhysics.z]}>
-      <ContactShadowPlane />
       <group ref={chassisRef}>
+        <ContactShadowPlane />
         <CarErrorBoundary fallback={<SimpleFallbackSUV />}>
           <Suspense fallback={<SimpleFallbackSUV />}>
             <HeroSUVBody

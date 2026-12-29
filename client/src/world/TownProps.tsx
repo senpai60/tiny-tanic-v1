@@ -611,22 +611,55 @@ export default function TownProps() {
   const overlookY = overlookPOI ? getTerrainHeight(overlookPOI.x, overlookPOI.z, mapData) : 116;
   const plazaY = getTerrainHeight(-300, 265, mapData);
 
-  // Slope-aligned bridge helper: matches carved road ribbon elevation (rawY + 0.04) cleanly
-  // so bridge deck top sits flush just beneath asphalt (ZERO flat plank clipping across road!).
-  const getBridgePose = (bx: number, bz: number, rotY: number, length: number, thickness: number) => {
-    const half = length * 0.5;
-    const dx = Math.sin(rotY);
-    const dz = Math.cos(rotY);
-    const yA = getTerrainHeight(bx - dx * half, bz - dz * half, mapData) + 0.12;
-    const yB = getTerrainHeight(bx + dx * half, bz + dz * half, mapData) + 0.12;
-    const midY = (yA + yB) * 0.5 - thickness * 0.5 - 0.06;
-    const pitchX = Math.atan2(yA - yB, length);
-    return { pos: [bx, midY, bz] as [number, number, number], rot: [pitchX, rotY, 0] as [number, number, number] };
+  // Exact spline-aligned bridge helper: snaps center, yaw & pitch STRICTLY onto the official
+  // road spline (NEVER the carved underwater riverbed!) so ZERO brown planks ever clip the lane!
+  const getSplineBridgePose = (
+    roadId: string,
+    targetX: number,
+    targetZ: number,
+    length: number,
+    thickness: number
+  ) => {
+    const road = mapData.roads.find((r) => r.id === roadId);
+    if (!road) {
+      return {
+        pos: [targetX, getTerrainHeight(targetX, targetZ, mapData) - thickness * 0.5, targetZ] as [number, number, number],
+        rot: [0, 0, 0] as [number, number, number],
+        width: 13.0,
+      };
+    }
+    const pts = sampleRoadSpline(road, 2.0);
+    let bestIdx = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const d = Math.hypot(pts[i].x - targetX, pts[i].z - targetZ);
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+    const cp = pts[bestIdx];
+    const stepBack = Math.max(0, bestIdx - Math.round(length * 0.25));
+    const stepFwd = Math.min(pts.length - 1, bestIdx + Math.round(length * 0.25));
+    const pA = pts[stepBack];
+    const pB = pts[stepFwd];
+    const dx = pB.x - pA.x;
+    const dz = pB.z - pA.z;
+    const span = Math.max(1, Math.hypot(dx, dz));
+    const rotY = Math.atan2(dx, dz);
+    const pitchX = Math.atan2(pA.y - pB.y, span);
+    // Keep deck strictly beneath the asphalt surface (+0.04m ribbon sits cleanly on top)
+    const deckY = cp.y - thickness * 0.5 - 0.14;
+    return {
+      pos: [cp.x, deckY, cp.z] as [number, number, number],
+      rot: [pitchX, rotY, 0] as [number, number, number],
+      width: road.width + 1.4,
+    };
   };
 
-  const b1 = getBridgePose(-159.1, 168.8, 2.5345, 28, 0.38);
-  const b2 = getBridgePose(-455.0, 45.0, -2.5473, 22, 0.36);
-  const b3 = getBridgePose(465.2, -97.2, -0.088, 42, 0.56);
+  const b1 = getSplineBridgePose("main-highway", -159.1, 168.8, 28, 0.38);
+  const b2 = getSplineBridgePose("west-mountain-trail", -455.0, 45.0, 22, 0.36);
+  const b3 = getSplineBridgePose("coastal-road", 465.2, -97.2, 42, 0.56);
 
   const bridge1Ref = useRef<THREE.Mesh>(null);
   const bridge2Ref = useRef<THREE.Mesh>(null);
@@ -664,44 +697,58 @@ export default function TownProps() {
         </mesh>
       </group>
 
-      {/* Bridge 1: Main Town Wooden Bridge at (-159.1, +168.8) — slope-aligned cleanly beneath asphalt */}
+      {/* Bridge 1: Main Town Wooden Bridge — spline-aligned cleanly beneath asphalt */}
       <group position={b1.pos} rotation={b1.rot}>
         <mesh ref={bridge1Ref} position={[0, 0, 0]} receiveShadow>
-          <boxGeometry args={[14.8, 0.38, 28]} />
+          <boxGeometry args={[b1.width, 0.38, 28]} />
           <meshStandardMaterial color="#9c6c46" map={woodPBR.map} roughness={0.85} />
         </mesh>
-        {([-7.3, 7.3] as const).map((bx) => (
-          <mesh key={bx} position={[bx, 0.85, 0]} castShadow={!IS_MOBILE_GPU}>
-            <boxGeometry args={[0.42, 1.15, 28.2]} />
+        {([-b1.width * 0.5, b1.width * 0.5] as const).map((bx) => (
+          <mesh key={bx} position={[bx, 0.72, 0]} castShadow={!IS_MOBILE_GPU}>
+            <boxGeometry args={[0.4, 1.15, 28.2]} />
             <meshStandardMaterial color="#5c3a21" roughness={0.88} />
+          </mesh>
+        ))}
+        {/* Support piers extending down into carved streambed */}
+        {([-b1.width * 0.35, b1.width * 0.35] as const).map((px) => (
+          <mesh key={`p1-${px}`} position={[px, -3.2, 0]}>
+            <boxGeometry args={[0.9, 6.2, 1.4]} />
+            <meshStandardMaterial color="#5c564f" roughness={0.95} />
           </mesh>
         ))}
       </group>
 
-      {/* Bridge 2: North Trail Wooden Bridge at (-455, +45) — slope-aligned cleanly beneath asphalt */}
+      {/* Bridge 2: North Trail Wooden Bridge — spline-aligned cleanly beneath asphalt */}
       <group position={b2.pos} rotation={b2.rot}>
         <mesh ref={bridge2Ref} position={[0, 0, 0]} receiveShadow>
-          <boxGeometry args={[9.4, 0.36, 22]} />
+          <boxGeometry args={[b2.width, 0.36, 22]} />
           <meshStandardMaterial color="#91623d" roughness={0.86} />
         </mesh>
-        {([-4.6, 4.6] as const).map((bx) => (
-          <mesh key={bx} position={[bx, 0.78, 0]}>
+        {([-b2.width * 0.5, b2.width * 0.5] as const).map((bx) => (
+          <mesh key={bx} position={[bx, 0.68, 0]}>
             <boxGeometry args={[0.36, 1.05, 22.2]} />
             <meshStandardMaterial color="#4a3222" roughness={0.88} />
           </mesh>
         ))}
       </group>
 
-      {/* Bridge 3: Coastal Harbor Stone Bridge at (+465.2, -97.2) — slope-aligned cleanly beneath asphalt */}
+      {/* Bridge 3: Coastal Harbor Stone Bridge — spline-aligned cleanly beneath asphalt */}
       <group position={b3.pos} rotation={b3.rot}>
         <mesh ref={bridge3Ref} position={[0, 0, 0]} receiveShadow>
-          <boxGeometry args={[15.4, 0.56, 42]} />
+          <boxGeometry args={[b3.width, 0.56, 42]} />
           <meshStandardMaterial color="#d8d4cc" map={pavingPBR.map} roughness={0.85} />
         </mesh>
-        {([-7.6, 7.6] as const).map((bx) => (
-          <mesh key={bx} position={[bx, 0.92, 0]} castShadow={!IS_MOBILE_GPU}>
+        {([-b3.width * 0.5, b3.width * 0.5] as const).map((bx) => (
+          <mesh key={bx} position={[bx, 0.82, 0]} castShadow={!IS_MOBILE_GPU}>
             <boxGeometry args={[0.48, 1.25, 42.2]} />
             <meshStandardMaterial color="#cbd5e1" roughness={0.68} />
+          </mesh>
+        ))}
+        {/* Deep stone piers anchored cleanly into Wisteria River bed */}
+        {([-10, 10] as const).map((pz) => (
+          <mesh key={`p3-${pz}`} position={[0, -3.5, pz]}>
+            <boxGeometry args={[b3.width - 0.6, 6.8, 2.4]} />
+            <meshStandardMaterial color="#9e9b95" roughness={0.94} />
           </mesh>
         ))}
       </group>
