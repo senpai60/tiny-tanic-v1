@@ -93,7 +93,7 @@ export default function ForestTerrain({
 
   const materials = useMemo(() => {
     const gMat = new THREE.MeshStandardMaterial({
-      color: "#9cd645", // Strictly matched to velvet Ghibli grass sunlit base for invisible fade-out
+      color: "#8cc244", // Matched smoothly to painterly olive-lime sunlit grass base
       map: grassWebP.map,
       roughnessMap: grassWebP.roughnessMap,
       roughness: 0.94,
@@ -155,10 +155,10 @@ export default function ForestTerrain({
           float realLit = smoothstep(0.05, 0.22, sunLum);
           float combinedLit = realLit * mix(0.32, 1.0, cloudLit);
 
-          vec3 colCastShadow = vec3(0.011, 0.112, 0.062);   // linear ~ #1c5d46 deep emerald-teal
-          vec3 colCloudShade = vec3(0.028, 0.198, 0.084);   // linear ~ #2b784e soft cloud shadow
-          vec3 colSunlit = vec3(0.332, 0.672, 0.060);       // linear ~ #9cd645 exact sunlit meadow match
-          vec3 colSunCrest = vec3(0.495, 0.785, 0.112);     // linear ~ #b8e35a bright crest
+          vec3 colCastShadow = vec3(0.012, 0.075, 0.056);   // linear ~ #1d4d42 cool emerald-teal shadow
+          vec3 colCloudShade = vec3(0.021, 0.100, 0.037);   // linear ~ #285936 deep forest-green cloud shade
+          vec3 colSunlit = vec3(0.285, 0.562, 0.068);       // warm painterly olive-lime matching grass base!
+          vec3 colSunCrest = vec3(0.520, 0.695, 0.125);     // warm golden-chartreuse sunlit crest
 
           float texBreak = clamp(macroNoise(vMacroWorldPos.xz * 0.045) * 0.22 + 0.89, 0.88, 1.12);
           vec3 ghibliLit = mix(colCastShadow, colCloudShade, smoothstep(0.0, 0.42, realLit));

@@ -355,25 +355,25 @@ export function createWildflowerSpriteTexture(): THREE.CanvasTexture {
       ctx.fill();
     };
 
-    // Tiny pure white daisies (#ffffff) packed high in the top half so they peek ABOVE knee-high grass!
-    drawDaisy(68, 46, 18, "#ffffff", "#ffd25a");
-    drawDaisy(166, 36, 17, "#ffffff", "#ffd25a");
-    drawDaisy(124, 76, 16, "#ffffff", "#ffd25a");
-    drawDaisy(210, 70, 15, "#ffffff", "#ffd25a");
-    drawDaisy(42, 92, 14, "#ffffff", "#ffd25a");
+    // Tiny pure white daisies (#ffffff) with warm yellow centers (#f5c842) high in top half
+    drawDaisy(68, 46, 18.5, "#ffffff", "#f5c842");
+    drawDaisy(166, 36, 17.5, "#ffffff", "#f5c842");
+    drawDaisy(124, 76, 16.5, "#ffffff", "#f5c842");
+    drawDaisy(210, 70, 15.5, "#ffffff", "#f5c842");
+    drawDaisy(42, 92, 14.5, "#ffffff", "#f5c842");
 
-    // Soft sky-blue petals (#a8dcff)
-    drawDaisy(114, 34, 16, "#a8dcff", "#ffffff");
-    drawDaisy(64, 108, 15, "#a8dcff", "#ffffff");
-    drawDaisy(188, 72, 15, "#a8dcff", "#ffffff");
-    drawDaisy(148, 114, 14, "#a8dcff", "#ffffff");
+    // Delicate sky-blue blossoms (#9ad4ff)
+    drawDaisy(114, 34, 16, "#9ad4ff", "#ffffff");
+    drawDaisy(64, 108, 15, "#9ad4ff", "#ffffff");
+    drawDaisy(188, 72, 15, "#9ad4ff", "#ffffff");
+    drawDaisy(148, 114, 14, "#9ad4ff", "#ffffff");
 
-    // Sparse tiny warm-gold dots (#ffd25a)
+    // Soft yellow meadow flowers (#f7dc6f)
     const buds: Array<[number, number, number, string]> = [
-      [146, 26, 10, "#ffd25a"],
-      [96, 72, 9, "#ffd25a"],
-      [178, 102, 9, "#ffd25a"],
-      [126, 18, 8.5, "#ffd25a"],
+      [146, 26, 11, "#f7dc6f"],
+      [96, 72, 10, "#f5c842"],
+      [178, 102, 10, "#f7dc6f"],
+      [126, 18, 9.5, "#f5c842"],
     ];
     for (const [bx, by, br, col] of buds) {
       ctx.fillStyle = col;

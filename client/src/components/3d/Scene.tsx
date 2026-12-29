@@ -156,66 +156,73 @@ function CameraRig() {
         }
 
         const speedAbs = Math.abs(carPhysics.speed);
-        const speedNorm = Math.min(1, speedAbs / 22.0);
+        const speedNorm = Math.min(1, speedAbs / 14.5);
         const mode = camModeRef.current;
 
-        // Forza Horizon spring-lagged heading yaw (reveals sexy 3/4 rear angle on turns!)
-        const yawRate = mode === 2 ? 18 : 6.2;
+        // Calm, paced Forza Horizon spring-lagged heading yaw (silky cornering!)
+        const yawRate = mode === 2 ? 12.0 : mode === 0 ? 4.2 : 3.6;
         camYawRef.current = dampAngle(camYawRef.current, carPhysics.rotY, yawRate, dt);
         const sinC = Math.sin(camYawRef.current);
         const cosC = Math.cos(camYawRef.current);
         const sinCar = Math.sin(carPhysics.rotY);
         const cosCar = Math.cos(carPhysics.rotY);
 
-        // Dynamic speed pullback + subtle throttle pushback
-        const baseDist = mode === 0 ? 6.6 : 9.2;
-        const targetDist = baseDist + speedNorm * (mode === 0 ? 1.45 : 1.9);
-        camDistRef.current += (targetDist - camDistRef.current) * (1 - Math.exp(-5.0 * dt));
+        // Relaxed, gradual speed pullback for cinematic exploration
+        const baseDist = mode === 0 ? 5.45 : 7.9;
+        const targetDist = baseDist + speedNorm * (mode === 0 ? 0.95 : 1.25);
+        camDistRef.current += (targetDist - camDistRef.current) * (1 - Math.exp(-3.4 * dt));
 
-        // Subtle dynamic FOV warp for true Forza sense of speed!
-        const targetFov = mode === 2 ? 62 + speedNorm * 10 : 48 + speedNorm * 11;
-        camFovRef.current += (targetFov - camFovRef.current) * (1 - Math.exp(-4.5 * dt));
+        // Wide, calm Forza Horizon FOV sweep (54°–61° close chase, 52°–58° far)
+        const targetFov =
+          mode === 2
+            ? 58 + speedNorm * 6
+            : mode === 0
+              ? 54 + speedNorm * 7
+              : 52 + speedNorm * 6;
+        camFovRef.current += (targetFov - camFovRef.current) * (1 - Math.exp(-3.2 * dt));
         if (persp.isPerspectiveCamera && Math.abs(persp.fov - camFovRef.current) > 0.04) {
           persp.fov = camFovRef.current;
           persp.updateProjectionMatrix();
         }
 
         if (mode === 2) {
-          // Hood / Bonnet Cam (low & wide road vista!)
+          // Hood / Bonnet Cam (panoramic windshield-edge road vista!)
           desiredPos.set(
             carPhysics.x - sinCar * 0.45,
-            carPhysics.y + 1.52,
+            carPhysics.y + 1.50,
             carPhysics.z - cosCar * 0.45
           );
           desiredLook.set(
-            carPhysics.x - sinCar * 24,
-            carPhysics.y + 1.4 + Math.sin(carPhysics.pitch) * 14,
-            carPhysics.z - cosCar * 24
+            carPhysics.x - sinCar * 26,
+            carPhysics.y + 1.38 + Math.sin(carPhysics.pitch) * 14,
+            carPhysics.z - cosCar * 26
           );
         } else {
-          // Low, dramatic Forza Horizon Chase Cam (eye-level with rear glass & horizon!)
-          const camH = mode === 0 ? 2.28 : 3.25;
+          // Signature low, wide-stance Forza Horizon chase angle (bumper/plate + sweeping road ahead!)
+          const camH = mode === 0 ? 1.92 : 2.75;
           const dist = camDistRef.current;
+          const lookAhead = mode === 0 ? 14.5 : 13.0;
           desiredPos.set(
             carPhysics.x + sinC * dist,
-            carPhysics.y + camH + Math.sin(-carPhysics.pitch) * 1.4,
+            carPhysics.y + camH + Math.sin(-carPhysics.pitch) * 1.15,
             carPhysics.z + cosC * dist
           );
           desiredLook.set(
-            carPhysics.x - sinCar * 9.0,
-            carPhysics.y + (mode === 0 ? 1.45 : 1.65) + Math.sin(carPhysics.pitch) * 4.0,
-            carPhysics.z - cosCar * 9.0
+            carPhysics.x - sinCar * lookAhead,
+            carPhysics.y + (mode === 0 ? 1.35 : 1.52) + Math.sin(carPhysics.pitch) * 4.5,
+            carPhysics.z - cosCar * lookAhead
           );
         }
 
         const minDesiredY = getSurfaceHeight(desiredPos.x, desiredPos.z, mapData) + 1.15;
         if (desiredPos.y < minDesiredY) desiredPos.y = minDesiredY;
 
-        const lerpRate = mode === 2 ? 1 - Math.exp(-22 * dt) : 1 - Math.exp(-9.5 * dt);
+        // Slow, weighty chase-cam pacing so you can soak in every bend & vista
+        const lerpRate = mode === 2 ? 1 - Math.exp(-16 * dt) : 1 - Math.exp(-6.2 * dt);
         cam.position.lerp(desiredPos, lerpRate);
         const minLiveY = getSurfaceHeight(cam.position.x, cam.position.z, mapData) + 1.05;
         if (cam.position.y < minLiveY) cam.position.y = minLiveY;
-        lookTarget.lerp(desiredLook, 1 - Math.exp(-12 * dt));
+        lookTarget.lerp(desiredLook, 1 - Math.exp(-7.8 * dt));
         cam.lookAt(lookTarget);
         return;
       }
@@ -339,9 +346,9 @@ export default function Scene() {
       </Suspense>
       <CameraRig />
       <EffectComposer multisampling={0}>
-        <Bloom mipmapBlur luminanceThreshold={0.96} intensity={0.22} />
-        <HueSaturation saturation={0.12} />
-        <BrightnessContrast contrast={0.05} />
+        <Bloom mipmapBlur luminanceThreshold={0.96} intensity={0.18} />
+        <HueSaturation saturation={0.04} />
+        <BrightnessContrast brightness={0.01} contrast={0.08} />
       </EffectComposer>
     </Canvas>
   );

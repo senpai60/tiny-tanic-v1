@@ -1,6 +1,7 @@
-import { Component, Suspense, useCallback, useMemo, useRef } from "react";
+import { Component, Suspense, useCallback, useEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import { Float, Text, useGLTF } from "@react-three/drei";
+import { useFrame } from "@react-three/fiber";
 import type { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import EditorSceneTools from "../../../editor/EditorSceneTools";
@@ -33,6 +34,16 @@ class HubAssetBoundary extends Component<{ children: ReactNode }, { failed: bool
   }
 }
 
+function updateBoathouseGlow(mats: THREE.MeshStandardMaterial[], delta: number): void {
+  if (mats.length === 0) return;
+  const tod = useBoatStore.getState().timeOfDay;
+  const target = tod === "day" ? 0.15 : 2.5;
+  const a = 1 - Math.exp(-4.0 * Math.min(delta, 0.05));
+  for (const m of mats) {
+    m.emissiveIntensity += (target - m.emissiveIntensity) * a;
+  }
+}
+
 function BoathouseModel({
   position,
   rotation,
@@ -41,16 +52,38 @@ function BoathouseModel({
   rotation: [number, number, number];
 }) {
   const gltf = useGLTF(BOATHOUSE_MODEL_PATH, true);
-  const cloned = useMemo(() => {
+  const { scene: cloned, winMats } = useMemo(() => {
     const c = gltf.scene.clone(true);
+    const wins: THREE.MeshStandardMaterial[] = [];
     c.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.castShadow = !IS_MOBILE_GPU;
         obj.receiveShadow = true;
+        const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+        const clonedList = list.map((raw) => {
+          const m = raw.clone() as THREE.MeshStandardMaterial;
+          if (m.isMeshStandardMaterial && (m.name === "Mat_Window_Glow" || m.name === "Mat_Door_Glow")) {
+            wins.push(m);
+          }
+          return m;
+        });
+        obj.material = Array.isArray(obj.material) ? clonedList : clonedList[0];
       }
     });
-    return c;
+    return { scene: c, winMats: wins };
   }, [gltf.scene]);
+
+  const winMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  useEffect(() => {
+    winMatsRef.current = winMats;
+    return () => {
+      winMatsRef.current = [];
+    };
+  }, [winMats]);
+
+  useFrame((_, delta) => {
+    updateBoathouseGlow(winMatsRef.current, delta);
+  });
 
   return <primitive object={cloned} position={position} rotation={rotation} scale={1.18} />;
 }

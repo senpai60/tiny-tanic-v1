@@ -42,45 +42,48 @@ function createLaneOverlayTexture(kind: "asphalt_yellow" | "alpine_tarmac"): THR
   if (ctx) {
     ctx.clearRect(0, 0, w, h);
 
-    // Soft warm grass/dirt edge shoulder blend along outer 7% of each side
-    const leftGrad = ctx.createLinearGradient(0, 0, 22, 0);
-    leftGrad.addColorStop(0, "rgba(116, 128, 72, 0.72)");
-    leftGrad.addColorStop(0.55, "rgba(128, 120, 88, 0.28)");
-    leftGrad.addColorStop(1, "rgba(128, 120, 88, 0)");
+    // Wide dusty beige-tan gravel shoulder transition (#9e937c) fading organically over outer 12%
+    const leftGrad = ctx.createLinearGradient(0, 0, 32, 0);
+    leftGrad.addColorStop(0, "rgba(158, 147, 124, 0.90)");
+    leftGrad.addColorStop(0.50, "rgba(148, 136, 112, 0.42)");
+    leftGrad.addColorStop(1, "rgba(148, 136, 112, 0)");
     ctx.fillStyle = leftGrad;
-    ctx.fillRect(0, 0, 22, h);
+    ctx.fillRect(0, 0, 32, h);
 
-    const rightGrad = ctx.createLinearGradient(w, 0, w - 22, 0);
-    rightGrad.addColorStop(0, "rgba(116, 128, 72, 0.72)");
-    rightGrad.addColorStop(0.55, "rgba(128, 120, 88, 0.28)");
-    rightGrad.addColorStop(1, "rgba(128, 120, 88, 0)");
+    const rightGrad = ctx.createLinearGradient(w, 0, w - 32, 0);
+    rightGrad.addColorStop(0, "rgba(158, 147, 124, 0.90)");
+    rightGrad.addColorStop(0.50, "rgba(148, 136, 112, 0.42)");
+    rightGrad.addColorStop(1, "rgba(148, 136, 112, 0)");
     ctx.fillStyle = rightGrad;
-    ctx.fillRect(w - 22, 0, 22, h);
+    ctx.fillRect(w - 32, 0, 32, h);
 
     if (kind === "asphalt_yellow") {
-      // Crisp painted white shoulder lines
-      ctx.fillStyle = "rgba(248, 250, 252, 0.92)";
-      ctx.fillRect(16, 0, 7, h);
-      ctx.fillRect(w - 23, 0, 7, h);
+      // Softened painted white side lines with subtle weathered wear
+      ctx.fillStyle = "rgba(240, 242, 236, 0.78)";
+      for (let y = 0; y < h; y += 32) {
+        ctx.globalAlpha = 0.68 + (((y * 13) % 10) / 38);
+        ctx.fillRect(19, y, 6.2, 30);
+        ctx.fillRect(w - 25.2, y, 6.2, 30);
+      }
 
-      // Subtle worn center dashed/double markings
-      ctx.fillStyle = "rgba(253, 224, 71, 0.78)";
+      // Muted painted ochre-gold centerlines (#d9aa43) — warm Ghibli feel, zero neon yellow!
+      ctx.fillStyle = "#d9aa43";
       for (let y = 0; y < h; y += 64) {
-        const wear = 0.65 + (((y * 17) % 10) / 30);
-        ctx.globalAlpha = Math.min(0.88, wear);
-        ctx.fillRect(w / 2 - 5, y + 4, 3.2, 54);
-        ctx.fillRect(w / 2 + 1.8, y + 2, 3.2, 56);
+        const wear = 0.62 + (((y * 17) % 10) / 32);
+        ctx.globalAlpha = Math.min(0.84, wear);
+        ctx.fillRect(w / 2 - 4.8, y + 3, 3.0, 56);
+        ctx.fillRect(w / 2 + 1.8, y + 2, 3.0, 58);
       }
       ctx.globalAlpha = 1;
     } else {
-      // Alpine mountain tarmac: crisp white edge lines + worn dashed center line
-      ctx.fillStyle = "rgba(241, 245, 249, 0.88)";
-      ctx.fillRect(16, 0, 6, h);
-      ctx.fillRect(w - 22, 0, 6, h);
+      // Alpine mountain tarmac: softened white edge lines + worn dashed center line
+      ctx.fillStyle = "rgba(238, 240, 236, 0.74)";
+      ctx.fillRect(18, 0, 5.5, h);
+      ctx.fillRect(w - 23.5, 0, 5.5, h);
 
-      ctx.fillStyle = "rgba(241, 245, 249, 0.68)";
+      ctx.fillStyle = "rgba(236, 238, 232, 0.58)";
       for (let y = 12; y < h; y += 128) {
-        ctx.fillRect(w / 2 - 2.5, y, 5, 58);
+        ctx.fillRect(w / 2 - 2.5, y, 5, 56);
       }
     }
   }
@@ -347,10 +350,55 @@ function RoadMesh({
   );
   useEffect(() => () => geo.dispose(), [geo]);
 
+  const surface: RoadSurface = road.surface;
+  const isGravel = surface === "gravel";
+  const overlayTex = surface === "asphalt_yellow" ? asphaltOverlay : tarmacOverlay;
+
+  const roadMat = useMemo(() => {
+    const m = new THREE.MeshStandardMaterial({
+      color: isGravel ? "#e6d2b5" : "#c5ccd8",
+      map: isGravel ? sandPBR.map : asphaltPBR.map,
+      roughness: isGravel ? 0.92 : 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    if (!isGravel) {
+      // Shift asphalt shadows smoothly to cool slate-blue (#2b445e) matching Ghibli concept art!
+      const isNightU = { value: 0 };
+      m.userData.isNightU = isNightU;
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.uIsNight = isNightU;
+        shader.fragmentShader =
+          `uniform float uIsNight;\n` +
+          shader.fragmentShader.replace(
+            "#include <lights_fragment_end>",
+            `#include <lights_fragment_end>
+            float rSunLum = dot(reflectedLight.directDiffuse, vec3(0.333));
+            float rShadow = 1.0 - smoothstep(0.05, 0.24, rSunLum);
+            vec3 coolSlate = vec3(0.024, 0.058, 0.112); // linear ~ #2b445e
+            float rDayW = (1.0 - uIsNight) * rShadow;
+            reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, coolSlate * 2.2, rDayW * 0.72);`
+          );
+      };
+      m.customProgramCacheKey = () => "ghibli-road-cool-shadow-v1";
+    }
+    return m;
+  }, [isGravel, sandPBR.map, asphaltPBR.map]);
+
+  useEffect(() => {
+    matRef.current = roadMat;
+    return () => {
+      matRef.current = null;
+      roadMat.dispose();
+    };
+  }, [roadMat]);
+
   useFrame((_, delta) => {
     const m = matRef.current;
     if (!m) return;
-    const raining = useBoatStore.getState().isRaining;
+    const st = useBoatStore.getState();
+    const raining = st.isRaining;
     const alpha = 1 - Math.exp(-3.0 * Math.min(delta, 0.05));
     const dryR = road.surface === "gravel" ? 0.92 : 0.85;
     const wetR = road.surface === "gravel" ? 0.5 : 0.34;
@@ -358,25 +406,14 @@ function RoadMesh({
     const targetEnv = raining ? 1.15 : 0.65;
     m.roughness += (targetR - m.roughness) * alpha;
     m.envMapIntensity += (targetEnv - m.envMapIntensity) * alpha;
+    if (m.userData.isNightU) {
+      m.userData.isNightU.value = st.timeOfDay === "night" ? 1.0 : 0.0;
+    }
   });
-
-  const surface: RoadSurface = road.surface;
-  const isGravel = surface === "gravel";
-  const overlayTex = surface === "asphalt_yellow" ? asphaltOverlay : tarmacOverlay;
 
   return (
     <group>
-      <mesh geometry={geo} receiveShadow>
-        <meshStandardMaterial
-          ref={matRef}
-          color={isGravel ? "#e6d2b5" : "#c5ccd8"}
-          map={isGravel ? sandPBR.map : asphaltPBR.map}
-          roughness={isGravel ? 0.92 : 0.85}
-          polygonOffset
-          polygonOffsetFactor={-2}
-          polygonOffsetUnits={-2}
-        />
-      </mesh>
+      <mesh geometry={geo} material={roadMat} receiveShadow />
       {!isGravel && (
         <mesh geometry={geo} receiveShadow>
           <meshStandardMaterial
@@ -620,19 +657,19 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
         </mesh>
       ))}
 
-      {/* Real coastal W-beam guardrails (replaces chunky white box walls!) */}
+      {/* Real coastal W-beam guardrails & utility poles — always cast crisp diagonal shadows! */}
       <RoadAssetBoundary>
         <Suspense fallback={null}>
           <InstancedRoadGLB
             modelPath={GUARDRAIL_MODEL_PATH}
             items={guardrails}
-            castShadow={!IS_MOBILE_GPU}
+            castShadow
             receiveShadow
           />
           <InstancedRoadGLB
             modelPath={UTILITY_POLE_MODEL_PATH}
             items={poles}
-            castShadow={!IS_MOBILE_GPU}
+            castShadow
             receiveShadow
           />
         </Suspense>

@@ -336,9 +336,9 @@ export default function DynamicGhibliGrass() {
               + (gNoise(worldXZ * 0.21 + vec2(-2.3, 7.9)) - 0.5) * 5.0;
             float distFade = 1.0 - smoothstep(28.0, 55.0, distFromCenter + edgeNoise);
 
-            // Genuine human knee-high meadow grass (0.55m -> 0.85m)
+            // Feathery varied meadow height (0.40m -> 0.85m)
             float meadowNoise = gNoise(worldXZ * 0.038 + vec2(3.7, -2.1));
-            float bladeHeight = mix(0.55, 0.85, clamp(meadowNoise * 0.65 + aRand.y * 0.45, 0.0, 1.0));
+            float bladeHeight = mix(0.40, 0.85, clamp(meadowNoise * 0.65 + aRand.y * 0.45, 0.0, 1.0));
             bladeHeight *= mix(0.86, 1.12, maskData.b);
 
             // Strict road exclusion threshold (ZERO grass tufts bleeding onto grey asphalt!)
@@ -347,8 +347,8 @@ export default function DynamicGhibliGrass() {
 
             vec3 local = position;
             local.y *= bladeHeight * scaleMask;
-            local.x *= mix(0.95, 1.25, aRand.z) * scaleMask;
-            local.z *= mix(0.95, 1.25, aRand.z) * scaleMask;
+            local.x *= mix(0.78, 1.24, aRand.z) * scaleMask;
+            local.z *= mix(0.78, 1.24, aRand.z) * scaleMask;
 
             float cy = cos(aRand.x);
             float sy = sin(aRand.x);
@@ -426,27 +426,28 @@ export default function DynamicGhibliGrass() {
             float realLit = smoothstep(0.05, 0.22, sunLum);
             float combinedLit = realLit * mix(0.32, 1.0, cloudLit);
 
-            // Velvet Ghibli meadow palette (linear equivalents):
-            //   #1d5d46 -> #29734d deep emerald-teal ONLY inside real cast shadows / cloud bands
-            //   #8bc742 very gentle per-tuft variation
-            //   #9fd648 sunlit base (strict match to terrain sunlit lime!)
-            //   #c6eb68 luminous pastel chartreuse tips
-            vec3 colShadowDeep = vec3(0.012, 0.112, 0.062);
-            vec3 colShadowMid  = vec3(0.022, 0.172, 0.074);
-            vec3 colSunAlt     = vec3(0.258, 0.571, 0.054);
-            vec3 colSunBase    = vec3(0.347, 0.672, 0.064);
-            vec3 colSunTip     = vec3(0.562, 0.828, 0.138);
+            // Rich multi-tone Ghibli meadow palette (linear equivalents):
+            //   #285936 / #1d4d42 deep forest-teal shadows ONLY inside cast shadows / cloud bands
+            //   #6da341 natural painterly olive-green midtone
+            //   #c9de68 warm sunlit golden-chartreuse highlights
+            vec3 colShadowDeep = vec3(0.012, 0.075, 0.056);  // ~#1d4d42 cool shadow
+            vec3 colShadowMid  = vec3(0.021, 0.100, 0.037);  // ~#285936 deep forest green
+            vec3 colOliveMid   = vec3(0.153, 0.366, 0.053);  // ~#6da341 olive-green midtone
+            vec3 colSunBase    = vec3(0.285, 0.562, 0.068);  // matches ForestTerrain sunlit base
+            vec3 colSunTip     = vec3(0.584, 0.730, 0.138);  // ~#c9de68 golden-chartreuse tips
 
-            // Soft sunlit blend: NO dark green root gradient on sunlit blades!
+            // Organic macro patches across meadow for rich non-flat painterly depth
+            float patchNoise = gmNoise(vGrassWorldXZ * 0.034 + vec2(-4.2, 2.8));
+            vec3 baseTone = mix(colOliveMid, colSunBase, smoothstep(0.22, 0.78, patchNoise) * 0.75 + 0.25);
+
             float tipFactor = smoothstep(0.18, 0.96, vBladeH);
-            vec3 baseTone = mix(colSunBase, colSunAlt, (vJitter - 0.5) * 0.28 + 0.14);
-            vec3 sunCol = mix(baseTone, colSunTip, clamp(tipFactor * (0.56 + vWave * 0.38), 0.0, 1.0));
-            vec3 shadowCol = mix(colShadowDeep, colShadowMid, tipFactor * 0.68 + vWave * 0.20);
+            vec3 sunCol = mix(baseTone, colSunTip, clamp(tipFactor * (0.58 + vWave * 0.38) + (vJitter - 0.5) * 0.08, 0.0, 1.0));
+            vec3 shadowCol = mix(colShadowDeep, colShadowMid, tipFactor * 0.72 + vWave * 0.18);
 
-            // Crisp sunlit blade-tip catch right along tree/SUV shadow edges
-            float edgeCatch = smoothstep(0.02, 0.18, sunLum) * (1.0 - smoothstep(0.18, 0.42, sunLum)) * smoothstep(0.58, 0.98, vBladeH);
+            // Crisp sunlit blade-tip catch right along tree/SUV/pole shadow edges
+            float edgeCatch = smoothstep(0.02, 0.18, sunLum) * (1.0 - smoothstep(0.18, 0.42, sunLum)) * smoothstep(0.56, 0.98, vBladeH);
             vec3 dayGrass = mix(shadowCol, sunCol, combinedLit);
-            dayGrass = mix(dayGrass, colSunTip, edgeCatch * 0.72 * cloudLit);
+            dayGrass = mix(dayGrass, colSunTip, edgeCatch * 0.68 * cloudLit);
 
             float dayWeight = 1.0 - uIsNight;
             reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, dayGrass, dayWeight);

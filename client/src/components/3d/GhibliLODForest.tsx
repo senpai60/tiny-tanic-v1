@@ -59,7 +59,7 @@ interface ExtractedHeroPart {
 }
 
 const SHARED_LOD_WIND = { value: 0 };
-const SHARED_LOD_SUN_DIR = { value: new THREE.Vector3(58, 62, -68).normalize() };
+const SHARED_LOD_SUN_DIR = { value: new THREE.Vector3(-68, 48, 34).normalize() };
 const SHARED_LOD_IS_NIGHT = { value: 0 };
 
 function createTreeShadowDiscTexture(): THREE.CanvasTexture {
@@ -524,7 +524,7 @@ function GhibliLODForestInner({
     } else if (st.timeOfDay === "night") {
       SHARED_LOD_SUN_DIR.value.set(-28, 40, -90).normalize();
     } else {
-      SHARED_LOD_SUN_DIR.value.set(58, 62, -68).normalize();
+      SHARED_LOD_SUN_DIR.value.set(-68, 48, 34).normalize();
     }
 
     const gMat = greenMatRef.current;

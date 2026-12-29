@@ -37,6 +37,43 @@ interface TownPlacement {
   scale: number;
 }
 
+function updateWindowGlow(mats: THREE.MeshStandardMaterial[], delta: number): void {
+  if (mats.length === 0) return;
+  const tod = useBoatStore.getState().timeOfDay;
+  const target = tod === "day" ? 0.15 : 2.5;
+  const a = 1 - Math.exp(-4.0 * Math.min(delta, 0.05));
+  for (const m of mats) {
+    m.emissiveIntensity += (target - m.emissiveIntensity) * a;
+  }
+}
+
+function createInstancedInkMat(thickness: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uThickness: { value: thickness },
+      uColor: { value: new THREE.Color("#242126") },
+    },
+    vertexShader: `
+      uniform float uThickness;
+      void main() {
+        vec3 extruded = position + normalize(normal) * uThickness;
+        vec4 mvPosition = vec4(extruded, 1.0);
+        #ifdef USE_INSTANCING
+          mvPosition = instanceMatrix * mvPosition;
+        #endif
+        gl_Position = projectionMatrix * modelViewMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      void main() {
+        gl_FragColor = vec4(uColor, 1.0);
+      }
+    `,
+  });
+}
+
 /**
  * Multi-material InstancedMesh renderer for Batch 4 town buildings & streetlamps.
  */
@@ -45,19 +82,23 @@ function InstancedTownGLB({
   items,
   castShadow = !IS_MOBILE_GPU,
   receiveShadow = true,
+  outline = false,
 }: {
   modelPath: string;
   items: TownPlacement[];
   castShadow?: boolean;
   receiveShadow?: boolean;
+  outline?: boolean;
 }) {
   const gltf = useGLTF(modelPath, true);
   const refs = useRef<(THREE.InstancedMesh | null)[]>([]);
+  const outlineRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
+  const outlineMat = useMemo(() => (outline ? createInstancedInkMat(0.016) : null), [outline]);
 
   const parts = useMemo(() => {
     const root = gltf.scene;
     root.updateMatrixWorld(true);
-    const out: Array<{ key: string; geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
+    const out: Array<{ key: string; geo: THREE.BufferGeometry; mat: THREE.Material; skipOutline: boolean }> = [];
     let idx = 0;
     root.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
@@ -68,24 +109,43 @@ function InstancedTownGLB({
       g.applyMatrix4(obj.matrixWorld);
       g.computeBoundingSphere();
       const mat = m.clone();
-      out.push({ key: `${obj.uuid}-${idx++}`, geo: g, mat });
+      const mn = mat.name.toLowerCase();
+      const skipOutline = mn.includes("glow") || mn.includes("light");
+      out.push({ key: `${obj.uuid}-${idx++}`, geo: g, mat, skipOutline });
     });
     return out;
   }, [gltf.scene]);
 
+  const winMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+
   useEffect(() => {
+    const wins: THREE.MeshStandardMaterial[] = [];
+    for (const p of parts) {
+      const std = p.mat as THREE.MeshStandardMaterial;
+      if (std.isMeshStandardMaterial && (std.name === "Mat_Window_Glow" || std.name === "Mat_Door_Glow")) {
+        wins.push(std);
+      }
+    }
+    winMatsRef.current = wins;
     return () => {
+      winMatsRef.current = [];
+      outlineMat?.dispose();
       for (const p of parts) {
         p.geo.dispose();
         p.mat.dispose();
       }
     };
-  }, [parts]);
+  }, [parts, outlineMat]);
+
+  useFrame((_, delta) => {
+    updateWindowGlow(winMatsRef.current, delta);
+  });
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
     parts.forEach((_, pi) => {
       const im = refs.current[pi];
+      const om = outlineRefs.current[pi];
       if (!im) return;
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
@@ -94,9 +154,14 @@ function InstancedTownGLB({
         dummy.scale.setScalar(it.scale);
         dummy.updateMatrix();
         im.setMatrixAt(i, dummy.matrix);
+        if (om) om.setMatrixAt(i, dummy.matrix);
       }
       im.instanceMatrix.needsUpdate = true;
       im.computeBoundingSphere();
+      if (om) {
+        om.instanceMatrix.needsUpdate = true;
+        om.computeBoundingSphere();
+      }
     });
   }, [parts, items]);
 
@@ -105,16 +170,28 @@ function InstancedTownGLB({
   return (
     <group>
       {parts.map((p, i) => (
-        <instancedMesh
-          key={p.key}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          args={[p.geo, p.mat, items.length]}
-          castShadow={castShadow}
-          receiveShadow={receiveShadow}
-          frustumCulled={false}
-        />
+        <group key={p.key}>
+          <instancedMesh
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            args={[p.geo, p.mat, items.length]}
+            castShadow={castShadow}
+            receiveShadow={receiveShadow}
+            frustumCulled={false}
+          />
+          {outline && outlineMat && !p.skipOutline && (
+            <instancedMesh
+              ref={(el) => {
+                outlineRefs.current[i] = el;
+              }}
+              args={[p.geo, outlineMat, items.length]}
+              castShadow={false}
+              receiveShadow={false}
+              frustumCulled={false}
+            />
+          )}
+        </group>
       ))}
     </group>
   );
@@ -132,16 +209,38 @@ function GroundedGLBModel({
   scale?: number;
 }) {
   const gltf = useGLTF(modelPath, true);
-  const cloned = useMemo(() => {
+  const { scene: cloned, winMats } = useMemo(() => {
     const c = gltf.scene.clone(true);
+    const wins: THREE.MeshStandardMaterial[] = [];
     c.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.castShadow = !IS_MOBILE_GPU;
         obj.receiveShadow = true;
+        const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+        const clonedList = list.map((raw) => {
+          const m = raw.clone() as THREE.MeshStandardMaterial;
+          if (m.isMeshStandardMaterial && (m.name === "Mat_Window_Glow" || m.name === "Mat_Door_Glow")) {
+            wins.push(m);
+          }
+          return m;
+        });
+        obj.material = Array.isArray(obj.material) ? clonedList : clonedList[0];
       }
     });
-    return c;
+    return { scene: c, winMats: wins };
   }, [gltf.scene]);
+
+  const winMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  useEffect(() => {
+    winMatsRef.current = winMats;
+    return () => {
+      winMatsRef.current = [];
+    };
+  }, [winMats]);
+
+  useFrame((_, delta) => {
+    updateWindowGlow(winMatsRef.current, delta);
+  });
 
   return (
     <primitive
@@ -471,8 +570,8 @@ export default function TownProps() {
       {/* Real Batch 4 GLB Town Houses & Streetlamps (replaces ALL boxy procedural town cubes!) */}
       <TownAssetBoundary>
         <Suspense fallback={null}>
-          <InstancedTownGLB modelPath={HOUSE_TERRACOTTA_PATH} items={terracottaHouses} />
-          <InstancedTownGLB modelPath={HOUSE_TEAL_PATH} items={tealHouses} />
+          <InstancedTownGLB modelPath={HOUSE_TERRACOTTA_PATH} items={terracottaHouses} outline />
+          <InstancedTownGLB modelPath={HOUSE_TEAL_PATH} items={tealHouses} outline />
           <InstancedTownGLB
             modelPath={STREETLAMP_MODEL_PATH}
             items={lampPlacements}

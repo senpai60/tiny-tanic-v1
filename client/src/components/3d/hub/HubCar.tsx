@@ -22,13 +22,22 @@ const HIDE_AVATAR_INSIDE_CAR = true;
 const DRIVER_SEAT_OFFSET: [number, number, number] = [-0.45, 0.72, 0.15];
 const PASSENGER_SEAT_OFFSET: [number, number, number] = [0.45, 0.72, 0.15];
 
-const MAX_CAR_SPEED = 22.0;
-const MAX_REVERSE_SPEED = -7.5;
-const CAR_ACCEL = 16.5;
-const CAR_BRAKE = 26.0;
-const CAR_DRAG = 2.1;
-const CAR_TURN_RATE = 2.15;
+// Calm Forza Horizon automatic touring pace (~52 km/h max, gradual 4-speed torque curve!)
+const MAX_CAR_SPEED = 14.5;
+const MAX_REVERSE_SPEED = -5.5;
+const CAR_BRAKE = 11.5;
+const CAR_DRAG = 1.15;
+const CAR_TURN_RATE = 1.95;
 const CAR_SEND_MS = 50;
+
+// 4-speed automatic gear bands (m/s) -> smooth gradual pull with gentle upshift dip!
+function getAutoGearAccel(speedAbs: number): { gear: number; accel: number } {
+  const kmh = speedAbs * 3.6;
+  if (kmh < 14) return { gear: 1, accel: 5.4 };
+  if (kmh < 28) return { gear: 2, accel: 4.1 };
+  if (kmh < 40) return { gear: 3, accel: 2.9 };
+  return { gear: 4, accel: 1.95 };
+}
 
 class CarErrorBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
@@ -143,7 +152,7 @@ function applySuvRigFrame(
     m.emissiveIntensity += (targetHead - m.emissiveIntensity) * hLerp;
   }
 
-  const targetTail = braking ? 4.2 : 1.0;
+  const targetTail = braking ? 4.2 : isDay ? 0.25 : 1.35;
   const tLerp = 1 - Math.exp(-10 * dt);
   for (const m of tailMats) {
     m.emissiveIntensity += (targetTail - m.emissiveIntensity) * tLerp;
@@ -190,11 +199,37 @@ function ContactShadowPlane() {
   const tex = useMemo(() => createContactShadowTexture(), []);
   useEffect(() => () => tex.dispose(), [tex]);
   return (
-    <mesh position={[0, 0.03, -0.1]} rotation={[-Math.PI / 2, 0, 0]} scale={[2.7, 5.2, 1]} renderOrder={1}>
+    <mesh position={[0, 0.03, -0.1]} rotation={[-Math.PI / 2, 0, 0]} scale={[2.6, 5.0, 1]} renderOrder={1}>
       <planeGeometry args={[1, 1]} />
-      <meshBasicMaterial map={tex} transparent opacity={0.9} depthWrite={false} polygonOffset polygonOffsetFactor={-1} />
+      <meshBasicMaterial map={tex} transparent opacity={0.36} depthWrite={false} polygonOffset polygonOffsetFactor={-1} />
     </mesh>
   );
+}
+
+/**
+ * Lightweight Inverted-Hull Anime Ink Outline (BackSide, warm charcoal #242126).
+ */
+function createInkOutlineMaterial(thickness: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uThickness: { value: thickness },
+      uColor: { value: new THREE.Color("#242126") },
+    },
+    vertexShader: `
+      uniform float uThickness;
+      void main() {
+        vec3 extruded = position + normalize(normal) * uThickness;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(extruded, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      void main() {
+        gl_FragColor = vec4(uColor, 1.0);
+      }
+    `,
+  });
 }
 
 function HeroSUVBody({
@@ -220,6 +255,9 @@ function HeroSUVBody({
     const taillightMats: THREE.MeshStandardMaterial[] = [];
     const bodyMats: THREE.MeshStandardMaterial[] = [];
     const disposableMats: THREE.Material[] = [];
+    const outlineMat = createInkOutlineMaterial(0.013);
+    disposableMats.push(outlineMat);
+    const outlineTargets: THREE.Mesh[] = [];
 
     clone.traverse((obj) => {
       if (obj.name === "Wheel_FL") {
@@ -249,9 +287,11 @@ function HeroSUVBody({
               std.envMapIntensity = 0.72;
               bodyMats.push(std);
             } else if (std.name === "Mat_Car_Glass" || std.name.toLowerCase().includes("glass")) {
-              std.roughness = 0.06;
-              std.metalness = 0.45;
-              std.envMapIntensity = 1.45;
+              std.transparent = true;
+              std.opacity = 0.78;
+              std.roughness = 0.12;
+              std.metalness = 0.25;
+              std.envMapIntensity = 1.2;
             }
           }
           return mat;
@@ -261,11 +301,28 @@ function HeroSUVBody({
         const isGlass = clonedList.some((m) =>
           m.name.toLowerCase().includes("glass")
         );
+        const isLightOrPlate = clonedList.some((m) => {
+          const ln = m.name.toLowerCase();
+          return ln.includes("light") || ln.includes("plate") || ln.includes("headrest");
+        });
         obj.castShadow = !isGlass;
         obj.receiveShadow = true;
         obj.frustumCulled = true;
+
+        // Add subtle hand-inked Ghibli silhouette linework to opaque body/roof/gear meshes
+        if (!isGlass && !isLightOrPlate && obj.name.startsWith("SUV_Body")) {
+          outlineTargets.push(obj);
+        }
       }
     });
+
+    for (const target of outlineTargets) {
+      const hull = new THREE.Mesh(target.geometry, outlineMat);
+      hull.castShadow = false;
+      hull.receiveShadow = false;
+      hull.renderOrder = 0;
+      target.add(hull);
+    }
 
     return { scene: clone, wheels, headlightMats, taillightMats, bodyMats, disposableMats };
   }, [gltf.scene]);
@@ -343,6 +400,9 @@ export default function HubCar() {
   const rollRef = useRef(0);
   const prevSpeedRef = useRef(0);
   const lastEmitRef = useRef(0);
+  const throttleSmoothRef = useRef(0);
+  const lastGearRef = useRef(1);
+  const shiftDipRef = useRef(0);
 
   const carState = useMultiplayerStore((state) => state.carState);
   const players = useMultiplayerStore((state) => state.players);
@@ -392,16 +452,28 @@ export default function HubCar() {
       const slope = (hFront - hBack) / 2.8;
 
       if (throttle > 0) {
-        const curve = 1.0 - Math.pow(Math.max(0, carPhysics.speed) / MAX_CAR_SPEED, 1.5) * 0.45;
-        carPhysics.speed += throttle * CAR_ACCEL * curve * dt;
+        // Progressive pedal spool so tapping W glides forward smoothly without lunging
+        throttleSmoothRef.current += (throttle - throttleSmoothRef.current) * (1 - Math.exp(-3.2 * dt));
+        const { gear, accel } = getAutoGearAccel(Math.abs(carPhysics.speed));
+        if (gear > lastGearRef.current) {
+          shiftDipRef.current = 0.18; // Subtle 180ms automatic upshift torque dip
+        }
+        lastGearRef.current = gear;
+        if (shiftDipRef.current > 0) shiftDipRef.current = Math.max(0, shiftDipRef.current - dt);
+        const shiftFactor = shiftDipRef.current > 0 ? 0.35 : 1.0;
+        const topFade = Math.max(0, 1.0 - Math.pow(Math.max(0, carPhysics.speed) / MAX_CAR_SPEED, 2.1));
+        carPhysics.speed += throttleSmoothRef.current * accel * shiftFactor * (0.28 + 0.72 * topFade) * dt;
       } else if (throttle < 0) {
-        const rate = carPhysics.speed > 0.5 ? CAR_BRAKE : CAR_ACCEL * 0.72;
-        carPhysics.speed += throttle * rate * dt;
+        throttleSmoothRef.current += (throttle - throttleSmoothRef.current) * (1 - Math.exp(-6.5 * dt));
+        const rate = carPhysics.speed > 0.4 ? CAR_BRAKE : 4.2;
+        carPhysics.speed += throttleSmoothRef.current * rate * dt;
       } else {
+        throttleSmoothRef.current = damp(throttleSmoothRef.current, 0, 5.5, dt);
         carPhysics.speed = damp(carPhysics.speed, 0, CAR_DRAG, dt);
-        if (Math.abs(carPhysics.speed) < 0.05) carPhysics.speed = 0;
+        if (Math.abs(carPhysics.speed) < 0.04) carPhysics.speed = 0;
+        if (Math.abs(carPhysics.speed) < 0.5) lastGearRef.current = 1;
       }
-      carPhysics.speed -= slope * 4.0 * dt;
+      carPhysics.speed -= slope * 2.8 * dt;
       carPhysics.speed = Math.max(
         MAX_REVERSE_SPEED,
         Math.min(MAX_CAR_SPEED, carPhysics.speed)

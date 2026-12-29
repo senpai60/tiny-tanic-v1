@@ -68,19 +68,19 @@ const TIME_PRESETS: Record<TimeOfDay, TimePreset> = {
   day: {
     bg: "#7db2eb",
     skyTop: "#146ee0",
-    fog: "#6498d4", // Soft periwinkle-blue atmospheric haze matching reference distant trees
-    fogDensity: { hub: 0.00105, builder: 0.0026, river: 0.0029 },
-    ambient: 0.3,
-    hemiSky: "#72bfff", // Bright cool sky bounce
-    hemiGround: "#184f48", // Deep cool emerald-teal ground bounce (never grey!)
-    hemiIntensity: 0.92,
-    lightPos: [58, 62, -68], // ~35 deg elevation so tree & car shadows stretch visibly across grass & road!
-    lightIntensity: 2.95,
-    lightColor: "#fff4d6", // Warm golden anime sunlight
-    sunColor: "#fff9e2",
-    sunDiscColor: "#fffdf5",
+    fog: "#75a9d9", // Smooth atmospheric blue distance haze matching painted mountains
+    fogDensity: { hub: 0.00095, builder: 0.0025, river: 0.0028 },
+    ambient: 0.28,
+    hemiSky: "#74baff", // Cool slate-blue sky fill for crisp shadows
+    hemiGround: "#1d4d42", // Deep cool emerald-teal ground bounce
+    hemiIntensity: 0.88,
+    lightPos: [-68, 48, 34], // Dramatic upper-left ~32° sunlight casting long diagonal shadows right!
+    lightIntensity: 3.05,
+    lightColor: "#ffeed0", // Warm golden-hour-tilted Studio Ghibli key light
+    sunColor: "#fff4d6",
+    sunDiscColor: "#fffcf0",
     envPreset: "park",
-    envIntensity: 0.62,
+    envIntensity: 0.56,
   },
   sunset: {
     bg: "#c7d4e6",
@@ -253,6 +253,74 @@ function buildMountainRidgeRing(
   return geo;
 }
 
+function buildMountainShader(isFar: boolean, isNight: boolean): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(-68, 48, 34).normalize() },
+      uRidgeLit: { value: new THREE.Color(isNight ? "#1b3a4a" : "#46825c") },
+      uValleyShade: { value: new THREE.Color(isNight ? "#0d1f33" : "#234d59") },
+      uHazeColor: { value: new THREE.Color(isNight ? "#162d54" : "#75a9d9") },
+      uHazeAmount: { value: isFar ? 0.62 : 0.28 },
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      uniform vec3 uRidgeLit;
+      uniform vec3 uValleyShade;
+      uniform vec3 uHazeColor;
+      uniform float uHazeAmount;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      float mHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float mNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mHash(i), mHash(i + vec2(1.0, 0.0)), u.x),
+          mix(mHash(i + vec2(0.0, 1.0)), mHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      void main() {
+        // Brushstroke-like forested canopy bump pattern across ridges & valleys
+        vec2 bp = vWorldPos.xz * 0.028 + vec2(vWorldPos.y * 0.014, -vWorldPos.y * 0.008);
+        float brush = mNoise(bp) * 0.6 + mNoise(bp * 2.4 + vec2(4.1, -2.7)) * 0.4;
+        float canopyDabs = mNoise(bp * 6.5) * 0.16 - 0.08;
+
+        float ndl = dot(normalize(vWorldNormal), normalize(uSunDir)) * 0.5 + 0.5;
+        float slopeSun = clamp(ndl * 0.85 + brush * 0.25 + canopyDabs, 0.0, 1.0);
+        // Subtle painterly 2.5-tone transition between sunlit emerald-pine & cool teal-indigo valleys
+        float band = smoothstep(0.32, 0.58, slopeSun);
+        vec3 col = mix(uValleyShade, uRidgeLit, band);
+        // Slight sunlit upper crest warmth
+        float crest = smoothstep(0.68, 0.90, slopeSun);
+        col = mix(col, uRidgeLit * vec3(1.18, 1.15, 0.95), crest * 0.42);
+
+        // Smooth atmospheric blue distance haze blending straight into towering cumulus horizon
+        float hFade = smoothstep(-4.0, 140.0, vWorldPos.y);
+        float haze = clamp(uHazeAmount + (1.0 - hFade) * 0.26, 0.0, 0.84);
+        col = mix(col, uHazeColor, haze);
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
 function DistantMountains({ isNight }: { isNight: boolean }) {
   const { nearGeo, farGeo } = useMemo(
     () => ({
@@ -262,21 +330,22 @@ function DistantMountains({ isNight }: { isNight: boolean }) {
     [isNight]
   );
 
+  const nearMat = useMemo(() => buildMountainShader(false, isNight), [isNight]);
+  const farMat = useMemo(() => buildMountainShader(true, isNight), [isNight]);
+
   useEffect(() => {
     return () => {
       nearGeo.dispose();
       farGeo.dispose();
+      nearMat.dispose();
+      farMat.dispose();
     };
-  }, [nearGeo, farGeo]);
+  }, [nearGeo, farGeo, nearMat, farMat]);
 
   return (
     <group>
-      <mesh geometry={nearGeo} receiveShadow={false}>
-        <meshStandardMaterial vertexColors roughness={0.95} metalness={0.0} />
-      </mesh>
-      <mesh geometry={farGeo} receiveShadow={false}>
-        <meshStandardMaterial vertexColors roughness={0.98} metalness={0.0} />
-      </mesh>
+      <mesh geometry={nearGeo} material={nearMat} receiveShadow={false} />
+      <mesh geometry={farGeo} material={farMat} receiveShadow={false} />
     </group>
   );
 }
@@ -353,14 +422,14 @@ function SunLightRig({
       color={color}
       castShadow
       shadow-mapSize={[shadowSize, shadowSize]}
-      shadow-camera-left={-75}
-      shadow-camera-right={75}
-      shadow-camera-top={75}
-      shadow-camera-bottom={-75}
+      shadow-camera-left={-65}
+      shadow-camera-right={65}
+      shadow-camera-top={65}
+      shadow-camera-bottom={-65}
       shadow-camera-near={1}
-      shadow-camera-far={260}
-      shadow-bias={-0.0004}
-      shadow-normalBias={0.04}
+      shadow-camera-far={240}
+      shadow-bias={-0.0003}
+      shadow-normalBias={0.035}
     />
   );
 }
