@@ -51,23 +51,23 @@ function updateWindowGlow(mats: THREE.MeshStandardMaterial[], delta: number): vo
   for (const m of mats) {
     const mn = m.name.toLowerCase();
     const isLantern = mn.includes("lantern") || mn.includes("bulb") || mn.includes("lamp");
-    // Strong warm amber (#ffb347) in NIGHT & SUNSET, crisp dark slate in DAY, cozy subtle glow on wet days
+    // Warm amber-cream glow (~1.2-1.6) preserving interior frame & masonry texture without clipping neon yellow!
     const target = isNight
       ? isLantern
-        ? 3.2
-        : 2.85
+        ? 1.75
+        : 1.42
       : isSunset
         ? isLantern
-          ? 2.2
-          : 1.85
+          ? 1.35
+          : 1.12
         : isLantern
-          ? 0.06 + wet * 0.95
-          : 0.04 + wet * 0.42;
+          ? 0.06 + wet * 0.72
+          : 0.04 + wet * 0.34;
     m.emissiveIntensity += (target - m.emissiveIntensity) * a;
     if (!isLantern) {
-      m.color.set(isNight || isSunset ? "#ffe8bf" : wet > 0.35 ? "#8aa2b2" : "#5e788a");
+      m.color.set(isNight || isSunset ? "#f5dcc0" : wet > 0.35 ? "#8aa2b2" : "#5e788a");
     } else {
-      m.color.set(isNight || isSunset || wet > 0.35 ? "#fff0c4" : "#e8e0cc");
+      m.color.set(isNight || isSunset || wet > 0.35 ? "#ffebc6" : "#e8e0cc");
     }
   }
 }
@@ -147,9 +147,9 @@ function InstancedTownGLB({
           mn.includes("lamp_bulb") ||
           mn.includes("bulb"))
       ) {
-        // Override dim baked GLTF emissiveFactor ([0.12..0.15]) with vivid warm amber (#ffb347)!
-        mat.emissive.set("#ffb347");
-        mat.toneMapped = false;
+        // Override dim baked GLTF emissiveFactor with balanced warm amber-cream (#ffd194)
+        mat.emissive.set("#ffd194");
+        mat.toneMapped = true;
       }
       const skipOutline = mn.includes("glow") || mn.includes("light") || mn.includes("bulb") || mn.includes("lantern");
       out.push({ key: `${obj.uuid}-${idx++}`, geo: g, mat, skipOutline });
@@ -273,8 +273,8 @@ function GroundedGLBModel({
             m.isMeshStandardMaterial &&
             (mn.includes("window_glow") || mn.includes("door_glow") || mn.includes("lantern"))
           ) {
-            m.emissive.set("#ffb347");
-            m.toneMapped = false;
+            m.emissive.set("#ffd194");
+            m.toneMapped = true;
             wins.push(m);
           }
           return m;

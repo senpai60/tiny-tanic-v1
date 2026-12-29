@@ -232,7 +232,7 @@ function updateRoadPropMaterials(
   if (lampMats.length > 0) {
     const tod = st.timeOfDay;
     const wet = WETNESS_UNIFORM.value;
-    const target = tod === "night" ? 3.2 : tod === "sunset" ? 2.2 : 0.05 + wet * 0.9;
+    const target = tod === "night" ? 1.85 : tod === "sunset" ? 1.35 : 0.05 + wet * 0.72;
     for (const m of lampMats) {
       m.emissiveIntensity += (target - m.emissiveIntensity) * a;
     }
@@ -283,8 +283,8 @@ function InstancedRoadGLB({
       if (std.isMeshStandardMaterial) {
         const mn = std.name.toLowerCase();
         if (mn.includes("lamp_glow") || mn.includes("bulb")) {
-          std.emissive.set("#ffb347");
-          std.toneMapped = false;
+          std.emissive.set("#ffd194");
+          std.toneMapped = true;
         }
       }
       out.push({ key: `${obj.uuid}-${idx++}`, geo: g, mat });
@@ -621,8 +621,8 @@ function RoadMesh({
       {!isGravel && (
         <mesh geometry={shoulderGeo} position={[0, -0.015, 0]} receiveShadow>
           <meshStandardMaterial
-            color="#a89b82"
-            roughness={0.95}
+            color="#7d735e"
+            roughness={0.96}
             polygonOffset
             polygonOffsetFactor={-1}
             polygonOffsetUnits={-1}

@@ -125,23 +125,32 @@ export default function ForestTerrain({
             vec3 colSunlit = vec3(0.285, 0.562, 0.068);       // warm painterly olive-lime matching grass base
             vec3 colSunCrest = vec3(0.520, 0.695, 0.125);     // warm golden-chartreuse sunlit crest
 
-            float texBreak = clamp(macroNoise(vMacroWorldPos.xz * 0.045) * 0.22 + 0.89, 0.88, 1.12);
+            // Fine multi-scale gouache brushstroke / stipple micro-detail (eliminates flat sheets!)
+            float stippleA = macroNoise(vMacroWorldPos.xz * 0.22 + vec2(1.7, -3.4));
+            float stippleB = macroNoise(vMacroWorldPos.xz * 0.68 + vec2(-5.2, 2.8));
+            float brushMicro = (stippleA * 0.58 + stippleB * 0.42) * 0.24 + 0.88;
+            float texBreak = clamp(macroNoise(vMacroWorldPos.xz * 0.045) * 0.22 + 0.89, 0.86, 1.14) * brushMicro;
+
             vec3 grassCol = mix(colCastShadow, colCloudShade, smoothstep(0.0, 0.42, realLit));
             grassCol = mix(grassCol, mix(colSunlit, colSunCrest, smoothstep(0.45, 0.85, cn)), combinedLit) * texBreak;
 
-            // Smooth fragment-level grass -> mossy slate-olive cliff rock blend (ZERO sawtooth triangles!)
+            // Smooth fragment-level grass -> mossy slate-olive cliff rock blend with crevice AO!
             float rockNoise = macroNoise(vMacroWorldPos.xz * 0.065) * 0.10 - 0.05;
             float grassMask = smoothstep(0.58, 0.84, vTerrainWorldNormal.y + rockNoise * 0.8);
-            vec3 rockSun = vec3(0.072, 0.108, 0.090);   // linear ~ #4b5c54 mossy slate-olive sunlit
-            vec3 rockShade = vec3(0.026, 0.050, 0.056); // linear ~ #2d3f42 shaded cliff
-            vec3 rockCol = mix(rockShade, rockSun, combinedLit) * clamp(0.86 + macroNoise(vMacroWorldPos.xz * 0.14) * 0.28, 0.84, 1.16);
+            float creviceAO = smoothstep(0.42, 0.88, vTerrainWorldNormal.y) * 0.34 + 0.66;
+            vec3 rockSun = vec3(0.078, 0.114, 0.094);   // linear ~ #4e5e56 mossy slate-olive sunlit
+            vec3 rockShade = vec3(0.022, 0.042, 0.048); // linear ~ #283a3f shaded cliff crevice
+            float rockStipple = clamp(0.76 + macroNoise(vMacroWorldPos.xz * 0.16) * 0.24 + stippleB * 0.18, 0.72, 1.18);
+            vec3 rockCol = mix(rockShade, rockSun, combinedLit) * rockStipple * creviceAO;
 
-            // Smooth coastal shoreline sand blend (y < 2.4m)
+            // Smooth coastal shoreline sand blend (y < 2.4m) with fine painted sand grain
             float sandMask = 1.0 - smoothstep(0.9, 2.4, vMacroWorldPos.y + rockNoise * 3.5);
-            vec3 sandCol = mix(vec3(0.24, 0.28, 0.26), vec3(0.82, 0.68, 0.44), combinedLit);
+            vec3 sandCol = mix(vec3(0.24, 0.28, 0.26), vec3(0.82, 0.68, 0.44), combinedLit) * clamp(0.90 + stippleB * 0.18, 0.88, 1.10);
 
             vec3 finalDay = mix(rockCol, grassCol, grassMask);
             finalDay = mix(finalDay, sandCol, sandMask * grassMask);
+            // Soft AO darkening right along the grass-to-cliff transition seam
+            finalDay *= 1.0 - (1.0 - abs(grassMask * 2.0 - 1.0)) * 0.16;
 
             float dayWeight = 1.0 - uIsNight;
             reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, finalDay, dayWeight);
@@ -149,7 +158,7 @@ export default function ForestTerrain({
             reflectedLight.directSpecular *= (1.0 - dayWeight * 0.85);`
           );
     };
-    mat.customProgramCacheKey = () => "ghibli-smooth-terrain-v3";
+    mat.customProgramCacheKey = () => "ghibli-smooth-terrain-v4";
     return mat;
   }, [grassWebP]);
 
