@@ -11,11 +11,13 @@ import { useBoatStore } from "../store/useBoatStore";
 import { useForestMapStore } from "../store/useForestMapStore";
 import { IS_MOBILE_GPU } from "../utils/device";
 import { useAnimeWaterMaterial } from "./useAnimeWaterMaterial";
+import { registerDrivableMesh } from "./colliderRegistry";
 import { TOWN_STREAM_POINTS, WISTERIA_RIVER_POINTS } from "./generateOpenWorldMap";
-import { getTerrainHeight } from "./terrainUtils";
+import { getTerrainHeight, sampleRoadSpline } from "./terrainUtils";
 
 export const HOUSE_TERRACOTTA_PATH = "/models/house_terracotta.glb";
 export const HOUSE_TEAL_PATH = "/models/house_teal.glb";
+export const HOUSE_VERANDA_PATH = "/models/house_jp_veranda.glb";
 export const CAFE_MODEL_PATH = "/models/cafe_roast_pine.glb";
 export const STREETLAMP_MODEL_PATH = "/models/streetlamp_town.glb";
 
@@ -312,14 +314,54 @@ function buildWaterRibbon(
   return g;
 }
 
+function createSoftGravelPadTexture(): THREE.CanvasTexture {
+  const s = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = s;
+  canvas.height = s;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.clearRect(0, 0, s, s);
+    const grad = ctx.createRadialGradient(s / 2, s / 2, s * 0.18, s / 2, s / 2, s * 0.49);
+    grad.addColorStop(0, "rgba(182, 166, 134, 0.96)");
+    grad.addColorStop(0.62, "rgba(166, 152, 122, 0.82)");
+    grad.addColorStop(0.86, "rgba(148, 136, 108, 0.34)");
+    grad.addColorStop(1, "rgba(148, 136, 108, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, s, s);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function ParkingBay({ x, y, z, color }: { x: number; y: number; z: number; color: string }) {
+  const padTex = useMemo(() => createSoftGravelPadTexture(), []);
+  useEffect(() => () => padTex.dispose(), [padTex]);
+
   return (
-    <group position={[x, y + 0.19, z]}>
-      <mesh rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[8.5, 5.2]} />
-        <meshStandardMaterial color="#1f2937" roughness={0.86} polygonOffset polygonOffsetFactor={-1} />
+    <group position={[x, y + 0.09, z]}>
+      {/* Soft-edged radial feathered gravel clearing blending seamlessly into meadow grass */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <planeGeometry args={[10.5, 6.8]} />
+        <meshStandardMaterial
+          map={padTex}
+          transparent
+          depthWrite={false}
+          roughness={0.94}
+          polygonOffset
+          polygonOffsetFactor={-1}
+        />
       </mesh>
-      <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      {/* Low rustic wooden wheel-stops */}
+      {([-2.8, 2.8] as const).map((cx) => (
+        <mesh key={cx} position={[cx, 0.08, -2.0]} castShadow receiveShadow>
+          <boxGeometry args={[1.6, 0.16, 0.24]} />
+          <meshStandardMaterial color="#6b4a2e" roughness={0.9} />
+        </mesh>
+      ))}
+      <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[2.1, 2.45, 24]} />
         <meshBasicMaterial color={color} transparent opacity={0.82} depthWrite={false} />
       </mesh>
@@ -356,15 +398,73 @@ export default function TownProps() {
   const picnicPOI = pois.find((p) => p.kind === "picnic");
   const overlookPOI = pois.find((p) => p.kind === "overlook");
 
-  const { terracottaHouses, tealHouses, lampPlacements } = useMemo(() => {
+  const { terracottaHouses, tealHouses, verandaHouses, lampPlacements } = useMemo(() => {
     const terra: TownPlacement[] = [];
     const teal: TownPlacement[] = [];
+    const veranda: TownPlacement[] = [];
+    const townRoads = mapData.roads.filter((r) => r.id.startsWith("town-"));
+    const roadSamples = townRoads.map((r) => ({ halfW: r.width * 0.5, pts: sampleRoadSpline(r, 2.5) }));
+    const spawn = mapData.landmarks.spawn;
+
     buildings.forEach((b, i) => {
-      const y = getTerrainHeight(b.x, b.z, mapData) - 0.12;
-      const scale = Math.max(0.85, Math.min(1.38, Math.max(b.w, b.d) / 7.5));
-      const p: TownPlacement = { x: b.x, y, z: b.z, rotY: b.rotY, scale };
-      if (i % 2 === 0) terra.push(p);
-      else teal.push(p);
+      // Pull non-mission town houses gently closer to street edges (11m-13m from centerline), facing the road!
+      let hx = b.x;
+      let hz = b.z;
+      let hRotY = b.rotY;
+      let bestDist = Infinity;
+      let bestPx = hx;
+      let bestPz = hz;
+      let bestHalfW = 5.0;
+
+      for (let ri = 0; ri < roadSamples.length; ri++) {
+        const rs = roadSamples[ri];
+        for (let pi = 0; pi < rs.pts.length; pi++) {
+          const sp = rs.pts[pi];
+          const d = Math.hypot(hx - sp.x, hz - sp.z);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPx = sp.x;
+            bestPz = sp.z;
+            bestHalfW = rs.halfW;
+          }
+        }
+      }
+
+      if (bestDist > 13.0 && bestDist < 28) {
+        const targetDist = Math.max(bestHalfW + 6.0, 11.0 + ((i * 7) % 5) * 0.5); // 11.0m..13.0m from centerline
+        const dx = hx - bestPx;
+        const dz = hz - bestPz;
+        const candX = bestPx + (dx / bestDist) * targetDist;
+        const candZ = bestPz + (dz / bestDist) * targetDist;
+        const nearPOI =
+          Math.hypot(candX - spawn.x, candZ - spawn.z) < 16 ||
+          Math.hypot(candX + 300, candZ - 265) < 20 ||
+          pois.some(
+            (poi) =>
+              (poi.kind === "coffee" || poi.kind === "grocery" || poi.kind === "gas") &&
+              Math.hypot(candX - poi.x, candZ - poi.z) < 17
+          );
+        if (!nearPOI) {
+          hx = candX;
+          hz = candZ;
+          hRotY = Math.atan2(bestPx - hx, bestPz - hz);
+        }
+      }
+
+      const y = getTerrainHeight(hx, hz, mapData) - 0.12;
+      const scale = Math.max(0.88, Math.min(1.40, Math.max(b.w, b.d) / 7.3));
+      // Mix hero Japanese veranda 2-story homes generously around Café, Valley Mart & main street!
+      const nearMainApproach =
+        (coffeePOI && Math.hypot(hx - coffeePOI.x, hz - coffeePOI.z) < 62) ||
+        (groceryPOI && Math.hypot(hx - groceryPOI.x, hz - groceryPOI.z) < 62);
+      if ((nearMainApproach && i % 2 === 0) || i % 3 === 1) {
+        // house_jp_veranda.glb front porch faces Blender -Y => Three.js +Z, matching hRotY!
+        veranda.push({ x: hx, y, z: hz, rotY: hRotY, scale: scale * 0.96 });
+      } else if (i % 2 === 0) {
+        terra.push({ x: hx, y, z: hz, rotY: hRotY, scale });
+      } else {
+        teal.push({ x: hx, y, z: hz, rotY: hRotY, scale });
+      }
     });
     const lp: TownPlacement[] = lamps.map((l) => ({
       x: l.x,
@@ -373,9 +473,9 @@ export default function TownProps() {
       rotY: 0,
       scale: 1,
     }));
-    return { terracottaHouses: terra, tealHouses: teal, lampPlacements: lp };
+    return { terracottaHouses: terra, tealHouses: teal, verandaHouses: veranda, lampPlacements: lp };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [buildings, lamps, terrainVersion]);
+  }, [buildings, lamps, pois, mapData.roads, terrainVersion]);
 
   const fairyGeo = useMemo(() => new THREE.SphereGeometry(0.13, 6, 6), []);
   const wisteriaRiverGeo = useMemo(() => buildWaterRibbon(WISTERIA_RIVER_POINTS, 0.4, 34), []);
@@ -457,15 +557,15 @@ export default function TownProps() {
   const overlookY = overlookPOI ? getTerrainHeight(overlookPOI.x, overlookPOI.z, mapData) : 116;
   const plazaY = getTerrainHeight(-300, 265, mapData);
 
-  // Slope-aligned bridge helper: matches road ribbon elevation (terrainY + 0.16) cleanly
+  // Slope-aligned bridge helper: matches carved road ribbon elevation (rawY + 0.04) cleanly
   // so bridge deck top sits flush just beneath asphalt (ZERO flat plank clipping across road!).
   const getBridgePose = (bx: number, bz: number, rotY: number, length: number, thickness: number) => {
     const half = length * 0.5;
     const dx = Math.sin(rotY);
     const dz = Math.cos(rotY);
-    const yA = getTerrainHeight(bx - dx * half, bz - dz * half, mapData) + 0.16;
-    const yB = getTerrainHeight(bx + dx * half, bz + dz * half, mapData) + 0.16;
-    const midY = (yA + yB) * 0.5 - thickness * 0.5 - 0.08;
+    const yA = getTerrainHeight(bx - dx * half, bz - dz * half, mapData) + 0.12;
+    const yB = getTerrainHeight(bx + dx * half, bz + dz * half, mapData) + 0.12;
+    const midY = (yA + yB) * 0.5 - thickness * 0.5 - 0.06;
     const pitchX = Math.atan2(yA - yB, length);
     return { pos: [bx, midY, bz] as [number, number, number], rot: [pitchX, rotY, 0] as [number, number, number] };
   };
@@ -473,6 +573,21 @@ export default function TownProps() {
   const b1 = getBridgePose(-159.1, 168.8, 2.5345, 28, 0.38);
   const b2 = getBridgePose(-455.0, 45.0, -2.5473, 22, 0.36);
   const b3 = getBridgePose(465.2, -97.2, -0.088, 42, 0.56);
+
+  const bridge1Ref = useRef<THREE.Mesh>(null);
+  const bridge2Ref = useRef<THREE.Mesh>(null);
+  const bridge3Ref = useRef<THREE.Mesh>(null);
+
+  useEffect(() => {
+    const u1 = registerDrivableMesh(bridge1Ref.current, "bridge");
+    const u2 = registerDrivableMesh(bridge2Ref.current, "bridge");
+    const u3 = registerDrivableMesh(bridge3Ref.current, "bridge");
+    return () => {
+      u1();
+      u2();
+      u3();
+    };
+  }, [mapData]);
 
   return (
     <group>
@@ -497,7 +612,7 @@ export default function TownProps() {
 
       {/* Bridge 1: Main Town Wooden Bridge at (-159.1, +168.8) — slope-aligned cleanly beneath asphalt */}
       <group position={b1.pos} rotation={b1.rot}>
-        <mesh position={[0, 0, 0]} receiveShadow>
+        <mesh ref={bridge1Ref} position={[0, 0, 0]} receiveShadow>
           <boxGeometry args={[14.8, 0.38, 28]} />
           <meshStandardMaterial color="#9c6c46" map={woodPBR.map} roughness={0.85} />
         </mesh>
@@ -511,7 +626,7 @@ export default function TownProps() {
 
       {/* Bridge 2: North Trail Wooden Bridge at (-455, +45) — slope-aligned cleanly beneath asphalt */}
       <group position={b2.pos} rotation={b2.rot}>
-        <mesh position={[0, 0, 0]} receiveShadow>
+        <mesh ref={bridge2Ref} position={[0, 0, 0]} receiveShadow>
           <boxGeometry args={[9.4, 0.36, 22]} />
           <meshStandardMaterial color="#91623d" roughness={0.86} />
         </mesh>
@@ -525,7 +640,7 @@ export default function TownProps() {
 
       {/* Bridge 3: Coastal Harbor Stone Bridge at (+465.2, -97.2) — slope-aligned cleanly beneath asphalt */}
       <group position={b3.pos} rotation={b3.rot}>
-        <mesh position={[0, 0, 0]} receiveShadow>
+        <mesh ref={bridge3Ref} position={[0, 0, 0]} receiveShadow>
           <boxGeometry args={[15.4, 0.56, 42]} />
           <meshStandardMaterial color="#d8d4cc" map={pavingPBR.map} roughness={0.85} />
         </mesh>
@@ -574,6 +689,7 @@ export default function TownProps() {
         <Suspense fallback={null}>
           <InstancedTownGLB modelPath={HOUSE_TERRACOTTA_PATH} items={terracottaHouses} outline />
           <InstancedTownGLB modelPath={HOUSE_TEAL_PATH} items={tealHouses} outline />
+          <InstancedTownGLB modelPath={HOUSE_VERANDA_PATH} items={verandaHouses} outline />
           <InstancedTownGLB
             modelPath={STREETLAMP_MODEL_PATH}
             items={lampPlacements}
@@ -717,5 +833,6 @@ export default function TownProps() {
 
 useGLTF.preload(HOUSE_TERRACOTTA_PATH, true);
 useGLTF.preload(HOUSE_TEAL_PATH, true);
+useGLTF.preload(HOUSE_VERANDA_PATH, true);
 useGLTF.preload(CAFE_MODEL_PATH, true);
 useGLTF.preload(STREETLAMP_MODEL_PATH, true);

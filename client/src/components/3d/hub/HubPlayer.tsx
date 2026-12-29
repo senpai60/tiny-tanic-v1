@@ -3,7 +3,8 @@ import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import * as THREE from "three";
 import { useForestMapStore } from "../../../store/useForestMapStore";
-import { getSurfaceHeight, getTerrainDims } from "../../../world/terrainUtils";
+import { resolveObstaclePush } from "../../../world/obstacleColliders";
+import { getSurfaceHeight, getTerrainDims, getTerrainNormal } from "../../../world/terrainUtils";
 import { emitPlayerMove } from "../../../network/socketClient";
 import {
   boatInput,
@@ -346,8 +347,30 @@ export default function HubPlayer() {
       if (mag > 0) {
         moveX /= mag;
         moveZ /= mag;
-        hubPlayerState.x += moveX * WALK_SPEED * dt;
-        hubPlayerState.z += moveZ * WALK_SPEED * dt;
+        const candX = hubPlayerState.x + moveX * WALK_SPEED * dt;
+        const candZ = hubPlayerState.z + moveZ * WALK_SPEED * dt;
+        const slopeN = getTerrainNormal(candX, candZ, mapData);
+        const curH = getSurfaceHeight(hubPlayerState.x, hubPlayerState.z, mapData);
+        const nextH = getSurfaceHeight(candX, candZ, mapData);
+        const walkingUphill = nextH > curH + 0.04;
+        // Steep-slope clamp (blocks walking uphill into >45° cliff faces, allows sliding / downhill!)
+        if (walkingUphill && slopeN.y < 0.707) {
+          const hnLen = Math.hypot(slopeN.x, slopeN.z);
+          if (hnLen > 0.001) {
+            const nx = slopeN.x / hnLen;
+            const nz = slopeN.z / hnLen;
+            const dot = moveX * nx + moveZ * nz;
+            if (dot < 0) {
+              moveX -= nx * dot;
+              moveZ -= nz * dot;
+            }
+          }
+          hubPlayerState.x += moveX * WALK_SPEED * 0.55 * dt;
+          hubPlayerState.z += moveZ * WALK_SPEED * 0.55 * dt;
+        } else {
+          hubPlayerState.x = candX;
+          hubPlayerState.z = candZ;
+        }
         hubPlayerState.rotY = dampAngle(
           hubPlayerState.rotY,
           Math.atan2(-moveX, -moveZ),
@@ -363,6 +386,14 @@ export default function HubPlayer() {
       const { halfX, halfZ } = getTerrainDims(mapData);
       hubPlayerState.x = Math.max(-(halfX - 4), Math.min(halfX - 4, hubPlayerState.x));
       hubPlayerState.z = Math.max(-(halfZ - 4), Math.min(halfZ - 4, hubPlayerState.z));
+
+      // Push player smoothly outside giant tree trunks (0.65m*scale ONLY) & Japanese town walls
+      const pColOut = { x: hubPlayerState.x, z: hubPlayerState.z, hit: false, nx: 0, nz: 0 };
+      resolveObstaclePush(hubPlayerState.x, hubPlayerState.z, 0.44, pColOut);
+      if (pColOut.hit) {
+        hubPlayerState.x = pColOut.x;
+        hubPlayerState.z = pColOut.z;
+      }
 
       // Keep outside Boat Yard cabin solid walls (push out along nearest edge)
       const cabinCX = boatYard.x + 8.5;

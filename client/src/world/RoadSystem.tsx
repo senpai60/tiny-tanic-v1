@@ -10,7 +10,14 @@ import {
 import { useBoatStore } from "../store/useBoatStore";
 import { useForestMapStore } from "../store/useForestMapStore";
 import { IS_MOBILE_GPU } from "../utils/device";
-import { getTerrainHeight, sampleRoadSpline } from "./terrainUtils";
+import { registerDrivableMesh } from "./colliderRegistry";
+import {
+  KOMOREBI_GLSL_HELPERS,
+  KOMOREBI_TIME_UNIFORM,
+  TOWN_KOMOREBI_CENTER_X,
+  TOWN_KOMOREBI_CENTER_Z,
+} from "./komorebiShader";
+import { getRawTerrainHeight, getTerrainHeight, sampleRoadSpline } from "./terrainUtils";
 import type { ForestMapData, RoadDef, RoadSurface } from "./terrainUtils";
 
 export const GUARDRAIL_MODEL_PATH = "/models/guardrail_coastal.glb";
@@ -125,12 +132,15 @@ function createChevronSignTexture(): THREE.CanvasTexture {
 }
 
 function buildRoadRibbon(road: RoadDef, mapData: ForestMapData, extraHalfWidth = 0): THREE.BufferGeometry {
-  const pts = sampleRoadSpline(road, 3.0);
+  const pts = sampleRoadSpline(road, 2.5);
   const n = pts.length;
-  const positions = new Float32Array(n * 2 * 3);
-  const uvs = new Float32Array(n * 2 * 2);
+  // 4 verts per ring: left skirt bottom (-0.35m), left edge, right edge, right skirt bottom (-0.35m)
+  // Prevents floating road edges on steep mountain slopes AND matches carved corridor (+0.04m above)!
+  const positions = new Float32Array(n * 4 * 3);
+  const uvs = new Float32Array(n * 4 * 2);
   const indices: number[] = [];
   const half = road.width / 2 + extraHalfWidth;
+  const skirtDrop = 0.35;
   let dist = 0;
 
   for (let i = 0; i < n; i++) {
@@ -139,32 +149,35 @@ function buildRoadRibbon(road: RoadDef, mapData: ForestMapData, extraHalfWidth =
       const prev = pts[i - 1];
       dist += Math.hypot(p.x - prev.x, p.z - prev.z);
     }
-    const vIdx = i * 6;
     const lx = p.x - p.nx * half;
     const lz = p.z - p.nz * half;
     const rx = p.x + p.nx * half;
     const rz = p.z + p.nz * half;
-    const y = Math.max(p.y, getTerrainHeight(p.x, p.z, mapData)) + 0.16;
-    positions[vIdx] = lx;
-    positions[vIdx + 1] = y;
-    positions[vIdx + 2] = lz;
-    positions[vIdx + 3] = rx;
-    positions[vIdx + 4] = y;
-    positions[vIdx + 5] = rz;
+    // Matches carved corridor targetY (rawY - 0.08) + 0.12 = rawY + 0.04m clean clearance!
+    const y = Math.max(p.y, getRawTerrainHeight(p.x, p.z, mapData)) + 0.04;
 
-    const uIdx = i * 4;
-    const v = dist / 9.5; // Tighter tiling so brush streaks, wheel wear & cracks read clearly!
-    uvs[uIdx] = 0;
-    uvs[uIdx + 1] = v;
-    uvs[uIdx + 2] = 1;
-    uvs[uIdx + 3] = v;
+    const vBase = i * 12;
+    positions[vBase] = lx;      positions[vBase + 1] = y - skirtDrop; positions[vBase + 2] = lz;
+    positions[vBase + 3] = lx;  positions[vBase + 4] = y;             positions[vBase + 5] = lz;
+    positions[vBase + 6] = rx;  positions[vBase + 7] = y;             positions[vBase + 8] = rz;
+    positions[vBase + 9] = rx;  positions[vBase + 10] = y - skirtDrop; positions[vBase + 11] = rz;
+
+    const uBase = i * 8;
+    const v = dist / 9.5;
+    uvs[uBase] = 0;     uvs[uBase + 1] = v;
+    uvs[uBase + 2] = 0; uvs[uBase + 3] = v;
+    uvs[uBase + 4] = 1; uvs[uBase + 5] = v;
+    uvs[uBase + 6] = 1; uvs[uBase + 7] = v;
 
     if (i < n - 1) {
-      const a = i * 2;
-      const b = a + 1;
-      const c = a + 2;
-      const d = a + 3;
-      indices.push(a, b, c, b, d, c);
+      const r0 = i * 4;
+      const r1 = (i + 1) * 4;
+      // Left skirt
+      indices.push(r0, r0 + 1, r1, r0 + 1, r1 + 1, r1);
+      // Road top surface
+      indices.push(r0 + 1, r0 + 2, r1 + 1, r0 + 2, r1 + 2, r1 + 1);
+      // Right skirt
+      indices.push(r0 + 2, r0 + 3, r1 + 2, r0 + 3, r1 + 3, r1 + 2);
     }
   }
 
@@ -282,35 +295,69 @@ function PowerLines({ poles }: { poles: Placement[] }) {
   const geo = useMemo(() => {
     const segs = 10;
     const verts: number[] = [];
-    for (let i = 0; i < poles.length - 1; i++) {
+
+    const addCatenary = (
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      sagFactor: number
+    ) => {
+      const dist = Math.hypot(bx - ax, bz - az);
+      const sagMax = Math.min(2.3, dist * sagFactor);
+      for (let s = 0; s < segs; s++) {
+        const t0 = s / segs;
+        const t1 = (s + 1) / segs;
+        const sag0 = Math.sin(t0 * Math.PI) * sagMax;
+        const sag1 = Math.sin(t1 * Math.PI) * sagMax;
+        verts.push(
+          ax + (bx - ax) * t0,
+          ay + (by - ay) * t0 - sag0,
+          az + (bz - az) * t0,
+          ax + (bx - ax) * t1,
+          ay + (by - ay) * t1 - sag1,
+          az + (bz - az) * t1
+        );
+      }
+    };
+
+    for (let i = 0; i < poles.length; i++) {
       const a = poles[i];
-      const b = poles[i + 1];
-      const dist = Math.hypot(b.x - a.x, b.z - a.z);
-      // Only span consecutive poles on the same road stretch
-      if (dist > 62 || dist < 6) continue;
+      if (i < poles.length - 1) {
+        const b = poles[i + 1];
+        const dist = Math.hypot(b.x - a.x, b.z - a.z);
+        if (dist <= 62 && dist >= 6) {
+          // 3 parallel sagging high-voltage wires along consecutive poles
+          for (const wireOff of [-0.72, 0.0, 0.72] as const) {
+            const ax = a.x + Math.sin(a.rotY) * wireOff;
+            const az = a.z + Math.cos(a.rotY) * wireOff;
+            const bx = b.x + Math.sin(b.rotY) * wireOff;
+            const bz = b.z + Math.cos(b.rotY) * wireOff;
+            addCatenary(ax, a.y + 7.55, az, bx, b.y + 7.55, bz, wireOff === 0 ? 0.036 : 0.044);
+          }
+        }
+      }
 
-      for (const wireOff of [-0.62, 0.62] as const) {
-        const ax = a.x + Math.sin(a.rotY) * wireOff;
-        const az = a.z + Math.cos(a.rotY) * wireOff;
-        const ay = a.y + 7.55;
-        const bx = b.x + Math.sin(b.rotY) * wireOff;
-        const bz = b.z + Math.cos(b.rotY) * wireOff;
-        const by = b.y + 7.55;
-        const sagMax = Math.min(2.4, dist * 0.042);
-
-        for (let s = 0; s < segs; s++) {
-          const t0 = s / segs;
-          const t1 = (s + 1) / segs;
-          const sag0 = Math.sin(t0 * Math.PI) * sagMax;
-          const sag1 = Math.sin(t1 * Math.PI) * sagMax;
-          verts.push(
-            ax + (bx - ax) * t0,
-            ay + (by - ay) * t0 - sag0,
-            az + (bz - az) * t0,
-            ax + (bx - ax) * t1,
-            ay + (by - ay) * t1 - sag1,
-            az + (bz - az) * t1
-          );
+      // Crisscrossing overhead Japanese town service-drop cables across streets!
+      const inTown =
+        Math.hypot(a.x - TOWN_KOMOREBI_CENTER_X, a.z - TOWN_KOMOREBI_CENTER_Z) < 185;
+      if (inTown && i % 2 === 0) {
+        let bestJ = -1;
+        let bestD = 32;
+        for (let j = i + 2; j < poles.length; j++) {
+          const b = poles[j];
+          const d = Math.hypot(b.x - a.x, b.z - a.z);
+          if (d > 11 && d < bestD) {
+            bestD = d;
+            bestJ = j;
+          }
+        }
+        if (bestJ >= 0) {
+          const b = poles[bestJ];
+          addCatenary(a.x, a.y + 6.95, a.z, b.x, b.y + 6.85, b.z, 0.052);
+          addCatenary(a.x, a.y + 6.35, a.z, b.x, b.y + 6.25, b.z, 0.058);
         }
       }
     }
@@ -325,7 +372,7 @@ function PowerLines({ poles }: { poles: Placement[] }) {
 
   return (
     <lineSegments geometry={geo}>
-      <lineBasicMaterial color="#1e2430" transparent opacity={0.78} />
+      <lineBasicMaterial color="#1a202c" transparent opacity={0.82} />
     </lineSegments>
   );
 }
@@ -344,6 +391,7 @@ function RoadMesh({
   const mapData = useForestMapStore((s) => s.mapData);
   const terrainVersion = useForestMapStore((s) => s.terrainVersion);
   const matRef = useRef<THREE.MeshStandardMaterial>(null);
+  const roadMeshRef = useRef<THREE.Mesh>(null);
 
   const geo = useMemo(
     () => buildRoadRibbon(road, mapData, 0),
@@ -358,6 +406,8 @@ function RoadMesh({
   );
   useEffect(() => () => geo.dispose(), [geo]);
   useEffect(() => () => shoulderGeo.dispose(), [shoulderGeo]);
+  // Register real road ribbon mesh with the wheel-raycast ColliderRegistry
+  useEffect(() => registerDrivableMesh(roadMeshRef.current, "road"), [geo]);
 
   const surface: RoadSurface = road.surface;
   const isGravel = surface === "gravel";
@@ -373,13 +423,24 @@ function RoadMesh({
       polygonOffsetUnits: -2,
     });
     if (!isGravel) {
-      // Shift asphalt shadows smoothly to cool slate-blue (#2b445e) matching Ghibli concept art!
+      // Cool slate-blue Ghibli shadows + 60 FPS animated Komorebi dappled leaf shadows inside town!
       const isNightU = { value: 0 };
       m.userData.isNightU = isNightU;
       m.onBeforeCompile = (shader) => {
         shader.uniforms.uIsNight = isNightU;
+        shader.uniforms.uKomTime = KOMOREBI_TIME_UNIFORM;
+        shader.vertexShader =
+          `varying vec3 vRoadWorldPos;\n` +
+          shader.vertexShader.replace(
+            "#include <worldpos_vertex>",
+            `#include <worldpos_vertex>
+            vRoadWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+          );
         shader.fragmentShader =
-          `uniform float uIsNight;\n` +
+          `varying vec3 vRoadWorldPos;
+          uniform float uIsNight;
+          uniform float uKomTime;
+          ${KOMOREBI_GLSL_HELPERS}\n` +
           shader.fragmentShader.replace(
             "#include <lights_fragment_end>",
             `#include <lights_fragment_end>
@@ -387,10 +448,20 @@ function RoadMesh({
             float rShadow = 1.0 - smoothstep(0.05, 0.24, rSunLum);
             vec3 coolSlate = vec3(0.024, 0.058, 0.112); // linear ~ #2b445e
             float rDayW = (1.0 - uIsNight) * rShadow;
-            reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, coolSlate * 2.2, rDayW * 0.72);`
+            reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, coolSlate * 2.2, rDayW * 0.72);
+
+            // Animated Komorebi dappled leaf shadows across town streets (HIGH & LITE modes, real shadows layered cleanly on top!)
+            float townFade = 1.0 - smoothstep(155.0, 225.0, length(vRoadWorldPos.xz - vec2(${TOWN_KOMOREBI_CENTER_X.toFixed(1)}, ${TOWN_KOMOREBI_CENTER_Z.toFixed(1)})));
+            float komLit = computeKomorebiLight(vRoadWorldPos.xz, uKomTime);
+            vec3 komShade = vec3(0.034, 0.074, 0.148); // linear ~ #344d6b cool slate-blue leaf shadow
+            vec3 komSun   = vec3(0.880, 0.790, 0.576); // linear ~ #f2e6c8 warm cream-gold sunlit pool
+            float kMask = townFade * (1.0 - uIsNight) * (1.0 - rShadow * 0.65);
+            vec3 komMod = mix(komShade * 1.92, komSun * 1.32, komLit);
+            reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, reflectedLight.directDiffuse * komMod, kMask * 0.86);
+            reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, komShade * 1.55, kMask * (1.0 - komLit) * 0.70);`
           );
       };
-      m.customProgramCacheKey = () => "ghibli-road-cool-shadow-v1";
+      m.customProgramCacheKey = () => "ghibli-road-komorebi-v3";
     }
     return m;
   }, [isGravel, sandPBR.map, asphaltPBR.map]);
@@ -433,7 +504,7 @@ function RoadMesh({
           />
         </mesh>
       )}
-      <mesh geometry={geo} material={roadMat} receiveShadow />
+      <mesh ref={roadMeshRef} geometry={geo} material={roadMat} receiveShadow />
       {!isGravel && (
         <mesh geometry={geo} receiveShadow>
           <meshStandardMaterial
@@ -519,7 +590,7 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
                 const rad = Math.max(ga.road.width, gb.road.width) * 0.72 + 1.8;
                 junc.push({
                   x: mx,
-                  y: Math.max((pa.y + pb.y) / 2, getTerrainHeight(mx, mz, mapData)) + 0.19,
+                  y: Math.max((pa.y + pb.y) / 2, getRawTerrainHeight(mx, mz, mapData)) + 0.06,
                   z: mz,
                   r: rad,
                 });
@@ -543,7 +614,7 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
         const b = pts[i + 1];
         const midX = (a.x + b.x) / 2;
         const midZ = (a.z + b.z) / 2;
-        const midY = Math.max((a.y + b.y) / 2, getTerrainHeight(midX, midZ, mapData));
+        const midY = Math.max((a.y + b.y) / 2, getRawTerrainHeight(midX, midZ, mapData));
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const segLen = Math.hypot(dx, dz) + 0.12;
@@ -583,10 +654,14 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
           }
         }
 
-        // Line key coastal/town stretches with utility poles every ~40m (10 segments * 4m)
-        if (isPoleRoad && i > 1 && i % 10 === 0 && pl.length < (IS_MOBILE_GPU ? 45 : 85)) {
-          const px = midX - a.nx * (road.width / 2 + 2.4);
-          const pz = midZ - a.nz * (road.width / 2 + 2.4);
+        // Line town streets densely (~20m spacing) & coastal stretches (~40m spacing) with utility poles
+        const isTownRoad = road.id.startsWith("town-");
+        const poleStep = isTownRoad ? 5 : 10; // 5 * 4m = 20m inside town!
+        const poleCap = IS_MOBILE_GPU ? 68 : 130;
+        if (isPoleRoad && i > 1 && i % poleStep === 0 && pl.length < poleCap) {
+          const poleSide = isTownRoad && (rIdx % 2 === 1) ? 1 : -1;
+          const px = midX + a.nx * poleSide * (road.width / 2 + 1.85);
+          const pz = midZ + a.nz * poleSide * (road.width / 2 + 1.85);
           const py = getTerrainHeight(px, pz, mapData);
           if (py > 1.2 && !hitsAnyOtherRoad(px, pz, rIdx)) {
             pl.push({ x: px, y: py - 0.1, z: pz, rotY: rotX });
@@ -606,7 +681,7 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
             if (!hitsAnyOtherRoad(sx, sz, rIdx)) {
               ch.push({
                 x: sx,
-                y: Math.max(a.y, getTerrainHeight(sx, sz, mapData)) + 1.45,
+                y: Math.max(a.y, getRawTerrainHeight(sx, sz, mapData)) + 1.45,
                 z: sz,
                 rotY: Math.atan2(-a.tx, -a.tz),
               });

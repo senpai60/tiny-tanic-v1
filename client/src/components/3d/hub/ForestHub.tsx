@@ -13,8 +13,9 @@ import { AnimeWaterOcean } from "../../../world/AnimeWater";
 import DynamicGhibliGrass from "../../../world/DynamicGhibliGrass";
 import ForestTerrain from "../../../world/ForestTerrain";
 import RoadSystem from "../../../world/RoadSystem";
+import TownCorridor from "../../../world/TownCorridor";
 import TownProps from "../../../world/TownProps";
-import { getTerrainHeight } from "../../../world/terrainUtils";
+import { getRoadEdgeClearance, getTerrainHeight, getTerrainNormal } from "../../../world/terrainUtils";
 import GhibliLODForest from "../GhibliLODForest";
 import InstancedGLBForest, {
   BUSH_MODEL_PATH,
@@ -104,6 +105,7 @@ export default function ForestHub() {
   const {
     greenTrees,
     sakuraInstances,
+    backdropForest,
     rockInstances,
     bushInstances,
   } = useMemo(() => {
@@ -117,39 +119,61 @@ export default function ForestHub() {
     const bushCap = IS_MOBILE_GPU ? 200 : bushesSrc.length;
 
     const varScale = (i: number) => 0.85 + (((i * 73) % 36) / 100); // 0.85..1.20x
+    const MIN_TREE_NY = Math.cos((38 * Math.PI) / 180); // Skip trees on steep cliffs (>38°)
+    const MIN_ROAD_CLEARANCE = 2.2; // Keep carved road shoulder corridor clear
+    const tmpN = new THREE.Vector3();
 
-    // Combine all pine & sapling positions into the 2-tier painted gouache green forest (~1,534 trees!)
-    const pines = pinesSrc.map((t, i) => ({
-      x: t.x,
-      y: getTerrainHeight(t.x, t.z, mapData) - 0.3,
-      z: t.z,
-      scale: t.scale * varScale(i),
-      rotY: t.rotY,
-    }));
+    const canPlaceTree = (x: number, z: number) => {
+      if (getRoadEdgeClearance(x, z, mapData) < MIN_ROAD_CLEARANCE) return false;
+      return getTerrainNormal(x, z, mapData, tmpN).y >= MIN_TREE_NY;
+    };
 
-    const saplings = saplingsSrc.map((t, i) => ({
-      x: t.x,
-      y: getTerrainHeight(t.x, t.z, mapData) - 0.45,
-      z: t.z,
-      scale: t.scale * 0.82 * varScale(i + 13),
-      rotY: t.rotY,
-    }));
+    // Combine all pine & sapling positions into the 2-tier painted gouache green forest
+    const pines = pinesSrc
+      .filter((t) => canPlaceTree(t.x, t.z))
+      .map((t, i) => ({
+        x: t.x,
+        y: getTerrainHeight(t.x, t.z, mapData) - 0.3,
+        z: t.z,
+        scale: t.scale * varScale(i),
+        rotY: t.rotY,
+      }));
 
-    const sakuras = sakurasSrc.map((t, i) => ({
-      x: t.x,
-      y: getTerrainHeight(t.x, t.z, mapData) - 0.3,
-      z: t.z,
-      scale: t.scale * varScale(i + 7),
-      rotY: t.rotY,
-    }));
+    const saplings = saplingsSrc
+      .filter((t) => canPlaceTree(t.x, t.z))
+      .map((t, i) => ({
+        x: t.x,
+        y: getTerrainHeight(t.x, t.z, mapData) - 0.45,
+        z: t.z,
+        scale: t.scale * 0.82 * varScale(i + 13),
+        rotY: t.rotY,
+      }));
 
-    const rocks = rocksSrc.slice(0, rockCap).map((r, i) => ({
-      x: r.x,
-      y: getTerrainHeight(r.x, r.z, mapData) - 0.15,
-      z: r.z,
-      scale: r.scale * 0.9 * varScale(i + 3),
-      rotY: r.rotY,
-    }));
+    const sakuras = sakurasSrc
+      .filter((t) => canPlaceTree(t.x, t.z))
+      .map((t, i) => ({
+        x: t.x,
+        y: getTerrainHeight(t.x, t.z, mapData) - 0.3,
+        z: t.z,
+        scale: t.scale * varScale(i + 7),
+        rotY: t.rotY,
+      }));
+
+    // Filter boulders on steep cliffs (>28°) or inside road corridors, and sink -0.25m into ground!
+    const MIN_ROCK_NY = Math.cos((28 * Math.PI) / 180); // ~0.883
+    const rocks = rocksSrc
+      .slice(0, rockCap)
+      .filter((r) => {
+        if (getRoadEdgeClearance(r.x, r.z, mapData) < MIN_ROAD_CLEARANCE) return false;
+        return getTerrainNormal(r.x, r.z, mapData, tmpN).y >= MIN_ROCK_NY;
+      })
+      .map((r, i) => ({
+        x: r.x,
+        y: getTerrainHeight(r.x, r.z, mapData) - 0.25,
+        z: r.z,
+        scale: r.scale * 0.9 * varScale(i + 3),
+        rotY: r.rotY,
+      }));
 
     const bushes = bushesSrc.slice(0, bushCap).map((b, i) => ({
       x: b.x,
@@ -159,9 +183,48 @@ export default function ForestHub() {
       rotY: b.rotY,
     }));
 
+    // Dense painted forest wall blanketing mountain slopes directly behind Pinehaven Town (1 draw call!)
+    const backdropCap = IS_MOBILE_GPU ? 340 : 680;
+    const backdrop: Array<{ x: number; y: number; z: number; scale: number; rotY: number }> = [];
+    const hashB = (n: number) => {
+      const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    };
+    const MIN_BACK_NY = Math.cos((46 * Math.PI) / 180);
+    for (let i = 0; i < backdropCap * 2 && backdrop.length < backdropCap; i++) {
+      const band = i % 3;
+      let bx: number;
+      let bz: number;
+      if (band === 0) {
+        // North ridge rising directly behind Pinehaven Town & Roast & Pine Café
+        bx = -680 + hashB(i * 7.3) * 580;
+        bz = -150 + hashB(i * 11.7) * 265;
+      } else if (band === 1) {
+        // West hillside enclosing town valley
+        bx = -760 + hashB(i * 5.9) * 310;
+        bz = 100 + hashB(i * 13.1) * 340;
+      } else {
+        // East-north ridge framing behind Valley Mart / town bridge
+        bx = -180 + hashB(i * 17.3) * 260;
+        bz = -120 + hashB(i * 3.7) * 250;
+      }
+      if (getRoadEdgeClearance(bx, bz, mapData) < 6.5) continue;
+      const by = getTerrainHeight(bx, bz, mapData);
+      if (by < 9.5) continue; // Keep town valley floor & streams open — blanket the slopes behind roofs!
+      if (getTerrainNormal(bx, bz, mapData, tmpN).y < MIN_BACK_NY) continue;
+      backdrop.push({
+        x: bx,
+        y: by - 1.2,
+        z: bz,
+        scale: 1.05 + hashB(i * 19.3) * 0.72,
+        rotY: hashB(i * 23.7) * Math.PI * 2,
+      });
+    }
+
     return {
       greenTrees: [...pines, ...saplings],
       sakuraInstances: sakuras,
+      backdropForest: backdrop,
       rockInstances: rocks,
       bushInstances: bushes,
     };
@@ -202,8 +265,15 @@ export default function ForestHub() {
       {/* Cozy Pinehaven Town GLB buildings, streetlamps, fairy lights & overlook campfire */}
       <TownProps />
 
-      {/* 2-Tier LOD Kazuo Oga / Studio Ghibli Painted Gouache Forest (0-85m hero GLB, 85-480m 2D billboards) */}
-      <GhibliLODForest greenTrees={greenTrees} sakuraTrees={sakuraInstances} />
+      {/* Dense Ghibli town corridor: overarching giant trees, JP walls, hydrangea hedges & curbs */}
+      <TownCorridor />
+
+      {/* 2-Tier LOD Kazuo Oga / Studio Ghibli Painted Gouache Forest + dense town backdrop wall */}
+      <GhibliLODForest
+        greenTrees={greenTrees}
+        sakuraTrees={sakuraInstances}
+        backdropTrees={backdropForest}
+      />
       {bushInstances.length > 0 && (
         <InstancedGLBForest
           instances={bushInstances}

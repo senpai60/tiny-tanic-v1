@@ -21,16 +21,18 @@ export interface MeadowTextures {
  * without requiring OES_texture_float_linear!).
  */
 function buildHeightTexture(mapData: ForestMapData): THREE.DataTexture {
-  const { segmentsX, segmentsZ, stride } = getTerrainDims(mapData);
+  const { sizeX, sizeZ, segmentsX, segmentsZ, halfX, halfZ } = getTerrainDims(mapData);
   const w = segmentsX + 1;
   const h = segmentsZ + 1;
   const data = new Uint8Array(w * h * 4);
-  const heights = mapData.terrain.heights;
   const span = HEIGHT_MAX - HEIGHT_MIN;
 
   for (let iz = 0; iz < h; iz++) {
+    const wz = -halfZ + (iz / segmentsZ) * sizeZ;
     for (let ix = 0; ix < w; ix++) {
-      const y = heights[iz * stride + ix] ?? 0;
+      const wx = -halfX + (ix / segmentsX) * sizeX;
+      // Sample the shared carved getTerrainHeight so GPU grass sits flush along roads & mountains!
+      const y = getTerrainHeight(wx, wz, mapData);
       const norm = Math.max(0, Math.min(1, (y - HEIGHT_MIN) / span));
       const v16 = Math.round(norm * 65535);
       const hi = (v16 >> 8) & 255;

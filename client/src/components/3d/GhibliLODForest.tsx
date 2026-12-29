@@ -45,9 +45,9 @@ const GREEN_PALETTE: GouachePalette = {
 };
 
 const SAKURA_PALETTE: GouachePalette = {
-  lit: "#fff0f5",    // Blush white
-  mid: "#f5a7c0",    // Pastel sakura pink
-  shadow: "#7a5378", // Cool dusty lavender-rose shadow
+  lit: "#ffdfe9",    // Crisp pastel sakura blossom (no pure-white blowout)
+  mid: "#f09bb6",    // Soft rose midtone
+  shadow: "#7d517a", // Cool dusty lavender-rose shadow
   bark: "#3b2c34",
 };
 
@@ -163,12 +163,12 @@ function buildGouacheHeroMaterial(
             // Add subtle upward crown lift so back-lit meadow trees stay vibrant green/sage
             // instead of falling into 85% dull slate-grey shadow (#183e4f).
             float ndl = dot(normalize(vGouacheWorldN), normalize(uSunDir)) * 0.5 + 0.5;
-            float crownLift = clamp((vGouacheLocalPos.y - 2.2) * 0.055, 0.0, 0.30);
+            float crownLift = clamp((vGouacheLocalPos.y - 2.6) * 0.036, 0.0, 0.20);
             float texVal = clamp(dot(diffuseColor.rgb, vec3(0.333)) * 0.30 - 0.12, -0.10, 0.12);
-            float bandVal = clamp(ndl * 0.85 + crownLift + texVal, 0.0, 1.0);
+            float bandVal = clamp(ndl * 0.80 + crownLift + texVal, 0.0, 1.0);
 
-            float sMid = smoothstep(0.24, 0.34, bandVal);
-            float sLit = smoothstep(0.54, 0.64, bandVal);
+            float sMid = smoothstep(0.24, 0.35, bandVal);
+            float sLit = smoothstep(0.60, 0.72, bandVal);
             vec3 celCol = mix(uColShadow, uColMid, sMid);
             celCol = mix(celCol, uColLit, sLit);
 
@@ -178,7 +178,7 @@ function buildGouacheHeroMaterial(
             reflectedLight.directSpecular *= (1.0 - dayWeight);`
           );
     };
-    std.customProgramCacheKey = () => `${cacheKey}-dab-v3`;
+    std.customProgramCacheKey = () => `${cacheKey}-dab-v4`;
   } else {
     std.color.set(palette.bark);
   }
@@ -353,9 +353,11 @@ function createBillboardQuadGeometry(width: number, height: number): THREE.Plane
 function GhibliLODForestInner({
   greenTrees,
   sakuraTrees,
+  backdropTrees = [],
 }: {
   greenTrees: TreeInstanceItem[];
   sakuraTrees: TreeInstanceItem[];
+  backdropTrees?: TreeInstanceItem[];
 }) {
   const greenParts = useExtractedHeroParts(GHIBLI_GREEN_GLB, 14.5, GREEN_PALETTE, "ghibli-green");
   const sakuraParts = useExtractedHeroParts(GHIBLI_SAKURA_GLB, 11.4, SAKURA_PALETTE, "ghibli-sakura");
@@ -443,6 +445,7 @@ function GhibliLODForestInner({
   const closeSakuraRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
   const farGreenRef = useRef<THREE.InstancedMesh>(null);
   const farSakuraRef = useRef<THREE.InstancedMesh>(null);
+  const backdropRef = useRef<THREE.InstancedMesh>(null);
   const farShadowDiscRef = useRef<THREE.InstancedMesh>(null);
 
   const dummyRef = useRef(new THREE.Object3D());
@@ -586,6 +589,24 @@ function GhibliLODForestInner({
     timerRef.current = 1.0;
   }, [greenTrees, sakuraTrees]);
 
+  // Populate static 1-draw-call painted forest wall on mountain slopes directly behind Pinehaven Town
+  useEffect(() => {
+    const im = backdropRef.current;
+    if (!im || backdropTrees.length === 0) return;
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < backdropTrees.length; i++) {
+      const it = backdropTrees[i];
+      dummy.position.set(it.x, it.y ?? 0, it.z);
+      dummy.rotation.set(0, it.rotY, 0);
+      dummy.scale.setScalar(it.scale);
+      dummy.updateMatrix();
+      im.setMatrixAt(i, dummy.matrix);
+    }
+    im.count = backdropTrees.length;
+    im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+  }, [backdropTrees]);
+
   return (
     <group>
       {/* CLOSE TIER (0m - 85m): Hero gouache foliage-card GLBs with 3-band cel shader & cast shadows */}
@@ -638,6 +659,14 @@ function GhibliLODForestInner({
           renderOrder={1}
         />
       )}
+      {/* DENSE TOWN-BACKDROP MOUNTAIN FOREST WALL (1 single draw call!) */}
+      {backdropTrees.length > 0 && (
+        <instancedMesh
+          ref={backdropRef}
+          args={[greenBillboardGeo, greenBillboardMat, backdropTrees.length]}
+          frustumCulled={false}
+        />
+      )}
     </group>
   );
 }
@@ -646,18 +675,25 @@ function GhibliLODForestInner({
  * Pass 2 — 2-Tier LOD Kazuo Oga / Studio Ghibli Painted Gouache Forest:
  *   - Close Tier (0m–85m): tree_ghibli_green.glb + tree_ghibli_sakura.glb
  *   - Far Tier (85m–480m): tree_lod_green.webp + tree_lod_sakura.webp cylindrical billboards
+ *   - Backdrop Wall: dense painted green billboards blanketing hills directly behind town
  */
 export default function GhibliLODForest({
   greenTrees,
   sakuraTrees,
+  backdropTrees = [],
 }: {
   greenTrees: TreeInstanceItem[];
   sakuraTrees: TreeInstanceItem[];
+  backdropTrees?: TreeInstanceItem[];
 }) {
   return (
     <LODErrorBoundary>
       <Suspense fallback={null}>
-        <GhibliLODForestInner greenTrees={greenTrees} sakuraTrees={sakuraTrees} />
+        <GhibliLODForestInner
+          greenTrees={greenTrees}
+          sakuraTrees={sakuraTrees}
+          backdropTrees={backdropTrees}
+        />
       </Suspense>
     </LODErrorBoundary>
   );

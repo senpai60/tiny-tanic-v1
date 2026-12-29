@@ -165,9 +165,9 @@ export function fbmRidge(x: number, z: number): number {
 }
 
 /**
- * Fast O(1) bilinear terrain height lookup for rectangular (sizeX x sizeZ) or square worlds.
+ * Raw uncarved bilinear heightmap sample from `mapData.terrain.heights`.
  */
-export function getTerrainHeight(
+export function getRawTerrainHeight(
   x: number,
   z: number,
   mapData: ForestMapData
@@ -189,6 +189,238 @@ export function getTerrainHeight(
   const hx0 = h00 + (h10 - h00) * fx;
   const hx1 = h01 + (h11 - h01) * fx;
   return hx0 + (hx1 - hx0) * fz;
+}
+
+// Single Source of Truth Baked Heightfield (288x180 matching ForestTerrain PlaneGeometry 1:1!)
+// Inner flat roadbed: d <= hw + 2.2m  -> locked strictly to roadSplineY - 0.06m
+// Gentle quintic smootherstep shoulder: hw + 2.2m .. hw + 28.0m -> rolling Ghibli hillsides!
+export const HEIGHTFIELD_SEG_X = 288;
+export const HEIGHTFIELD_SEG_Z = 180;
+export const ROAD_CORRIDOR_INNER_PAD = 2.2;
+export const ROAD_CORRIDOR_OUTER_PAD = 28.0;
+
+export interface BakedHeightfield {
+  roadsRef: RoadDef[];
+  heightsRef: number[];
+  segX: number;
+  segZ: number;
+  stride: number;
+  heights: Float32Array;
+  dist: Float32Array;
+  halfW: Float32Array;
+}
+
+let cachedHeightfield: BakedHeightfield | null = null;
+
+function smootherstepQuintic(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.0001, edge1 - edge0)));
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+/**
+ * Generates and caches the single-source-of-truth baked Float32Array heightfield:
+ *   1. Rasterizes distance-to-road/dirt-trail spline field directly at exact mesh vertices
+ *   2. Carves wide, gentle quintic smootherstep corridors & caps extreme trail trench walls
+ *   3. Runs 3 Gaussian neighbor smoothing passes outside the flat road core (d > hw + 2.5m)
+ * Used identically by ForestTerrain's PlaneGeometry AND getTerrainHeight()'s barycentric lookup!
+ */
+export function getBakedHeightfield(mapData: ForestMapData): BakedHeightfield {
+  if (
+    cachedHeightfield &&
+    cachedHeightfield.roadsRef === mapData.roads &&
+    cachedHeightfield.heightsRef === mapData.terrain.heights
+  ) {
+    return cachedHeightfield;
+  }
+
+  const { sizeX, sizeZ, halfX, halfZ } = getTerrainDims(mapData);
+  const segX = HEIGHTFIELD_SEG_X;
+  const segZ = HEIGHTFIELD_SEG_Z;
+  const stride = segX + 1;
+  const rows = segZ + 1;
+  const total = stride * rows;
+  const cellX = sizeX / segX;
+  const cellZ = sizeZ / segZ;
+
+  const dist = new Float32Array(total).fill(9999);
+  const roadY = new Float32Array(total);
+  const halfW = new Float32Array(total);
+
+  // 1. Exact vertex-aligned road & dirt-trail distance field
+  for (const road of mapData.roads) {
+    const pts = sampleRoadSpline(road, 2.5);
+    const hw = road.width * 0.5;
+    const maxInfluence = hw + ROAD_CORRIDOR_OUTER_PAD + 3.0;
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const ay = Math.max(a.y, getRawTerrainHeight(a.x, a.z, mapData));
+      const by = Math.max(b.y, getRawTerrainHeight(b.x, b.z, mapData));
+
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const abLenSq = Math.max(0.0001, abx * abx + abz * abz);
+
+      const minX = Math.min(a.x, b.x) - maxInfluence;
+      const maxX = Math.max(a.x, b.x) + maxInfluence;
+      const minZ = Math.min(a.z, b.z) - maxInfluence;
+      const maxZ = Math.max(a.z, b.z) + maxInfluence;
+
+      const c0 = Math.max(0, Math.floor((minX + halfX) / cellX));
+      const c1 = Math.min(segX, Math.ceil((maxX + halfX) / cellX));
+      const r0 = Math.max(0, Math.floor((minZ + halfZ) / cellZ));
+      const r1 = Math.min(segZ, Math.ceil((maxZ + halfZ) / cellZ));
+
+      for (let r = r0; r <= r1; r++) {
+        const wz = -halfZ + r * cellZ;
+        const rowOff = r * stride;
+        for (let c = c0; c <= c1; c++) {
+          const wx = -halfX + c * cellX;
+          const t = Math.max(0, Math.min(1, ((wx - a.x) * abx + (wz - a.z) * abz) / abLenSq));
+          const px = a.x + abx * t;
+          const pz = a.z + abz * t;
+          const d = Math.hypot(wx - px, wz - pz);
+          const idx = rowOff + c;
+          if (d < dist[idx]) {
+            dist[idx] = d;
+            roadY[idx] = ay + (by - ay) * t;
+            halfW[idx] = hw;
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Carve wide, gentle Ghibli valleys (zero steep V-trench canyon cuts!)
+  const heights = new Float32Array(total);
+  for (let r = 0; r < rows; r++) {
+    const wz = -halfZ + r * cellZ;
+    const rowOff = r * stride;
+    for (let c = 0; c < stride; c++) {
+      const wx = -halfX + c * cellX;
+      const idx = rowOff + c;
+      const rawH = getRawTerrainHeight(wx, wz, mapData);
+      const d = dist[idx];
+      const hw = halfW[idx];
+      const inner = hw + ROAD_CORRIDOR_INNER_PAD;
+      const outer = hw + ROAD_CORRIDOR_OUTER_PAD;
+
+      if (d >= outer) {
+        heights[idx] = rawH;
+      } else {
+        const targetY = roadY[idx] - 0.06;
+        if (d <= inner) {
+          heights[idx] = targetY;
+        } else {
+          // Cap extreme cliff rise rate near trails (~36° max slope envelope)
+          const lateral = d - inner;
+          const maxRise = lateral * 0.72 + 1.5;
+          const cappedRaw = Math.max(targetY - maxRise * 0.85, Math.min(targetY + maxRise, rawH));
+          const blend = smootherstepQuintic(inner, outer, d);
+          heights[idx] = targetY + (cappedRaw - targetY) * blend;
+        }
+      }
+    }
+  }
+
+  // 3. Three lightweight Gaussian neighbor smoothing passes strictly outside flat road core
+  const tmp = new Float32Array(total);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let r = 0; r < rows; r++) {
+      const rowOff = r * stride;
+      for (let c = 0; c < stride; c++) {
+        const idx = rowOff + c;
+        // Keep border & flat roadbed (d <= hw + 2.5m) strictly locked!
+        if (
+          r === 0 ||
+          r === segZ ||
+          c === 0 ||
+          c === segX ||
+          dist[idx] <= halfW[idx] + 2.5
+        ) {
+          tmp[idx] = heights[idx];
+          continue;
+        }
+        const hC = heights[idx];
+        const hL = heights[idx - 1];
+        const hR = heights[idx + 1];
+        const hU = heights[idx - stride];
+        const hD = heights[idx + stride];
+        const hUL = heights[idx - stride - 1];
+        const hUR = heights[idx - stride + 1];
+        const hDL = heights[idx + stride - 1];
+        const hDR = heights[idx + stride + 1];
+        // 3x3 Gaussian kernel (1,2,1 / 2,4,2 / 1,2,1) / 16
+        tmp[idx] =
+          (hC * 4 + (hL + hR + hU + hD) * 2 + (hUL + hUR + hDL + hDR)) * 0.0625;
+      }
+    }
+    heights.set(tmp);
+  }
+
+  cachedHeightfield = {
+    roadsRef: mapData.roads,
+    heightsRef: mapData.terrain.heights,
+    segX,
+    segZ,
+    stride,
+    heights,
+    dist,
+    halfW,
+  };
+  return cachedHeightfield;
+}
+
+/**
+ * Returns shortest clearance (meters) outside the nearest road/dirt-trail asphalt edge
+ * (negative when inside road surface, positive outside). O(1) lookup!
+ */
+export function getRoadEdgeClearance(
+  x: number,
+  z: number,
+  mapData: ForestMapData
+): number {
+  const f = getBakedHeightfield(mapData);
+  const { sizeX, sizeZ, halfX, halfZ } = getTerrainDims(mapData);
+  const c = Math.max(0, Math.min(f.segX, Math.round(((x + halfX) / sizeX) * f.segX)));
+  const r = Math.max(0, Math.min(f.segZ, Math.round(((z + halfZ) / sizeZ) * f.segZ)));
+  const idx = r * f.stride + c;
+  return f.dist[idx] - f.halfW[idx];
+}
+
+/**
+ * Single-Source-of-Truth O(1) EXACT barycentric triangle interpolation over the exact
+ * same Float32Array and diagonal split (a,b,d) / (b,c,d) as Three.js PlaneGeometry!
+ * Guarantees 0.0001m match between physics wheels/player and visible GPU triangles.
+ */
+export function getTerrainHeight(
+  x: number,
+  z: number,
+  mapData: ForestMapData
+): number {
+  const f = getBakedHeightfield(mapData);
+  const { sizeX, sizeZ, halfX, halfZ } = getTerrainDims(mapData);
+  const gx = Math.max(0, Math.min(f.segX - 0.0001, ((x + halfX) / sizeX) * f.segX));
+  const gz = Math.max(0, Math.min(f.segZ - 0.0001, ((z + halfZ) / sizeZ) * f.segZ));
+  const ix = Math.floor(gx);
+  const iz = Math.floor(gz);
+  const u = gx - ix;
+  const v = gz - iz;
+
+  const i00 = iz * f.stride + ix;
+  const h00 = f.heights[i00];           // a = (ix, iz)
+  const h10 = f.heights[i00 + 1];       // d = (ix+1, iz)
+  const h01 = f.heights[i00 + f.stride]; // b = (ix, iz+1)
+  const h11 = f.heights[i00 + f.stride + 1]; // c = (ix+1, iz+1)
+
+  // Three.js PlaneGeometry splits each quad along diagonal (b, d) => u + v == 1:
+  //   indices.push(a, b, d);  // u + v <= 1
+  //   indices.push(b, c, d);  // u + v > 1
+  if (u + v <= 1.0) {
+    return h00 + (h10 - h00) * u + (h01 - h00) * v;
+  }
+  return h11 + (h01 - h11) * (1.0 - u) + (h10 - h11) * (1.0 - v);
 }
 
 /**
