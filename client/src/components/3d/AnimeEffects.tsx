@@ -4,7 +4,9 @@ import * as THREE from "three";
 import { carPhysics, hubPlayerState } from "../../store/hubState";
 import { useBoatStore } from "../../store/useBoatStore";
 import type { TimeOfDay } from "../../store/useBoatStore";
+import { useForestMapStore } from "../../store/useForestMapStore";
 import { IS_MOBILE_GPU } from "../../utils/device";
+import { getRoadEdgeClearance } from "../../world/terrainUtils";
 
 const SKY_PALETTES: Record<
   TimeOfDay,
@@ -459,13 +461,19 @@ export function FloatingPetals() {
       const show = st.timeOfDay === "night";
       fm.visible = show;
       if (show) {
+        const isHub = st.gamePhase === "HUB_FOREST";
+        const mapData = isHub ? useForestMapStore.getState().mapData : null;
         for (let i = 0; i < fireflyCount; i++) {
           const s = fireflySeeds[i];
           const dx = ((s.ox + Math.sin(t * s.speed + s.phase) * 3.0) % 36 + 36) % 36 - 18;
           const dy = s.oy + Math.sin(t * 1.4 + s.phase) * 0.6;
           const dz = ((s.oz + Math.cos(t * s.speed * 0.85 + s.phase) * 3.0) % 36 + 36) % 36 - 18;
-          const pulse = 0.065 + Math.sin(t * 3.2 + s.phase) * 0.028;
-          dummy.position.set(cx + dx, cy + dy, cz + dz);
+          const fx = cx + dx;
+          const fz = cz + dz;
+          // Hide stray glowing dots over asphalt roads & shoulders in Night mode!
+          const onRoad = mapData ? getRoadEdgeClearance(fx, fz, mapData) < 3.2 : false;
+          const pulse = onRoad ? 0 : 0.036 + Math.sin(t * 3.2 + s.phase) * 0.016;
+          dummy.position.set(fx, cy + dy, fz);
           dummy.rotation.set(0, 0, 0);
           dummy.scale.setScalar(pulse);
           dummy.updateMatrix();
@@ -480,11 +488,11 @@ export function FloatingPetals() {
     <group>
       <instancedMesh ref={petalRef} args={[undefined, undefined, petalCount]} frustumCulled={false}>
         <boxGeometry args={[1, 1, 1]} />
-        <meshBasicMaterial color="#ffffff" transparent opacity={0.8} depthWrite={false} />
+        <meshBasicMaterial color="#ffffff" transparent opacity={0.72} depthWrite={false} />
       </instancedMesh>
       <instancedMesh ref={fireflyRef} args={[undefined, undefined, fireflyCount]} frustumCulled={false}>
         <sphereGeometry args={[1, 6, 6]} />
-        <meshBasicMaterial color="#ffe082" toneMapped={false} />
+        <meshBasicMaterial color="#ffd480" transparent opacity={0.78} />
       </instancedMesh>
     </group>
   );

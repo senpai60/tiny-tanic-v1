@@ -84,32 +84,32 @@ vec3 computeAnimeWetReflection(
   vec3 treeRefl = mix(vec3(0.18, 0.48, 0.26), vec3(0.92, 0.62, 0.74), smoothstep(0.62, 0.78, treeNoise));
   skyRefl = mix(skyRefl, treeRefl * (1.0 - isNight * 0.68), treeBand * smoothstep(0.42, 0.65, treeNoise) * 0.48);
 
-  // Warm-amber porch/lantern/streetlamp emissive streaks reflected across wet puddles
+  // Warm-amber porch/lantern/streetlamp emissive streaks reflected across wet puddles (subtle & balanced!)
   float lampGridA = sin(worldPos.x * 0.27 + 0.4) * sin(worldPos.z * 0.27 - 0.3);
   float lampGridB = sin((worldPos.x + worldPos.z) * 0.19) * sin((worldPos.x - worldPos.z) * 0.19);
-  float amberPool = max(smoothstep(0.62, 0.90, lampGridA), smoothstep(0.66, 0.92, lampGridB) * 0.9);
+  float amberPool = max(smoothstep(0.66, 0.92, lampGridA), smoothstep(0.70, 0.94, lampGridB) * 0.8);
   float isEvening = max(isNight, smoothstep(0.48, 0.08, sunDir.y));
-  float warmEnv = 0.45 + isEvening * 1.15;
-  skyRefl += vec3(1.0, 0.68, 0.24) * amberPool * warmEnv * 0.92;
+  float warmEnv = 0.34 + isEvening * 0.82;
+  skyRefl += vec3(1.0, 0.72, 0.32) * amberPool * warmEnv * 0.56;
 
-  // Live ruby-red SUV brake/taillight glow (#ff2e24) stretched across wet puddles behind the car!
+  // Live ruby-red SUV brake/taillight glow (#ff2e24) stretched cleanly behind the car
   vec2 toP = worldPos.xz - carPos.xz;
   float alongRear = dot(toP, -carFwd.xz);
   float across = abs(dot(toP, vec2(-carFwd.z, carFwd.x)));
-  float rearFade = exp(-pow((alongRear - 4.6) / 6.4, 2.0)) * step(0.35, alongRear);
-  float widthFade = exp(-pow(across / 1.75, 2.0));
-  float tailStrength = (0.48 + carBrake * 1.35 + isEvening * 0.85) * rearFade * widthFade;
-  skyRefl += vec3(1.0, 0.18, 0.14) * tailStrength * 1.95;
+  float rearFade = exp(-pow((alongRear - 4.2) / 5.6, 2.0)) * step(0.35, alongRear);
+  float widthFade = exp(-pow(across / 1.55, 2.0));
+  float tailStrength = (0.42 + carBrake * 1.15 + isEvening * 0.65) * rearFade * widthFade;
+  skyRefl += vec3(1.0, 0.20, 0.15) * tailStrength * 1.38;
 
-  // Soft warm headlamp bounce immediately ahead of SUV on wet tarmac
+  // Soft warm headlamp bounce immediately ahead of SUV without over-brightening asphalt patches
   float alongFront = dot(toP, carFwd.xz);
-  float frontFade = exp(-pow((alongFront - 5.4) / 6.8, 2.0)) * step(0.5, alongFront);
-  float frontWidth = exp(-pow(across / 2.35, 2.0));
-  skyRefl += vec3(1.0, 0.91, 0.64) * frontFade * frontWidth * (0.32 + isEvening * 0.95) * 1.05;
+  float frontFade = exp(-pow((alongFront - 5.2) / 6.2, 2.0)) * step(0.5, alongFront);
+  float frontWidth = exp(-pow(across / 2.1, 2.0));
+  skyRefl += vec3(1.0, 0.92, 0.70) * frontFade * frontWidth * (0.28 + isEvening * 0.68) * 0.72;
 
   // Crisp sun specular sparkle on wet puddle ripples
-  float sunSpec = pow(max(dot(reflDir, normalize(sunDir)), 0.0), 48.0) * (1.0 - isNight * 0.85);
-  skyRefl += vec3(1.0, 0.96, 0.84) * sunSpec * 0.95;
+  float sunSpec = pow(max(dot(reflDir, normalize(sunDir)), 0.0), 56.0) * (1.0 - isNight * 0.85);
+  skyRefl += vec3(1.0, 0.96, 0.86) * sunSpec * 0.78;
 
   return skyRefl;
 }

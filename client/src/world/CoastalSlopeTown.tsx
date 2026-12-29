@@ -276,18 +276,130 @@ function buildSeasidePromenadeGeometry(
 }
 
 /**
+ * Procedural 256x256 Japanese kawara roof-tile / shingle texture so adjacent roofs
+ * read as textured hand-painted tiles rather than flat identical color strips.
+ */
+function createRoofTileTexture(): THREE.CanvasTexture {
+  const S = 256;
+  const c = document.createElement("canvas");
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#d8d6d2";
+  ctx.fillRect(0, 0, S, S);
+
+  // Overlapping horizontal scalloped kawara tile courses
+  const rows = 8;
+  const cols = 8;
+  const rh = S / rows;
+  const cw = S / cols;
+  for (let r = 0; r < rows; r++) {
+    const y = r * rh;
+    const shade = r % 2 === 0 ? 0.92 : 1.0;
+    for (let col = 0; col < cols; col++) {
+      const x = col * cw + (r % 2) * (cw * 0.5) - cw * 0.5;
+      const v = Math.round((205 + hash01(r * 19 + col * 7) * 42) * shade);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, cw - 1, rh - 2);
+      // Dark crevice line beneath tile overlap
+      ctx.fillStyle = "rgba(32, 34, 42, 0.38)";
+      ctx.fillRect(x, y + rh - 3, cw, 3);
+      // Subtle sunlit upper rim
+      ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
+      ctx.fillRect(x + 2, y + 2, cw - 6, 3);
+      // Vertical tile ridge seam
+      ctx.fillStyle = "rgba(32, 34, 42, 0.22)";
+      ctx.fillRect(x + cw - 2, y, 2, rh);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.repeat.set(2, 2);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Crisp 128x128 anime window mullion texture + matching emissive mask so night windows
+ * glow warm amber (#ffcf7a) INSIDE crisp dark wooden frames instead of solid yellow blocks.
+ */
+function createWindowTextures(): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
+  const S = 128;
+  const mc = document.createElement("canvas");
+  mc.width = S;
+  mc.height = S;
+  const mctx = mc.getContext("2d")!;
+  // Cool reflective slate-blue daytime glass
+  const grad = mctx.createLinearGradient(0, 0, S, S);
+  grad.addColorStop(0, "#4c7f9e");
+  grad.addColorStop(0.55, "#2f5672");
+  grad.addColorStop(1, "#223d52");
+  mctx.fillStyle = grad;
+  mctx.fillRect(0, 0, S, S);
+  // Crisp diagonal anime reflection streak
+  mctx.fillStyle = "rgba(220, 240, 255, 0.26)";
+  mctx.beginPath();
+  mctx.moveTo(14, 0);
+  mctx.lineTo(44, 0);
+  mctx.lineTo(0, 74);
+  mctx.lineTo(0, 38);
+  mctx.closePath();
+  mctx.fill();
+  // Dark outer frame + crisp cross mullions
+  mctx.strokeStyle = "#23252d";
+  mctx.lineWidth = 10;
+  mctx.strokeRect(5, 5, S - 10, S - 10);
+  mctx.fillStyle = "#23252d";
+  mctx.fillRect(S / 2 - 4, 0, 8, S);
+  mctx.fillRect(0, S / 2 - 3, S, 6);
+
+  const ec = document.createElement("canvas");
+  ec.width = S;
+  ec.height = S;
+  const ectx = ec.getContext("2d")!;
+  ectx.fillStyle = "#000000";
+  ectx.fillRect(0, 0, S, S);
+  // Soft warm amber glow strictly INSIDE the 4 panes (keeping frames & mullions pitch dark!)
+  const paneGrad = ectx.createLinearGradient(0, 0, 0, S);
+  paneGrad.addColorStop(0, "#ffd891");
+  paneGrad.addColorStop(1, "#c98b3e");
+  ectx.fillStyle = paneGrad;
+  ectx.fillRect(10, 10, S / 2 - 14, S / 2 - 13);
+  ectx.fillRect(S / 2 + 4, 10, S / 2 - 14, S / 2 - 13);
+  ectx.fillRect(10, S / 2 + 3, S / 2 - 14, S / 2 - 13);
+  ectx.fillRect(S / 2 + 4, S / 2 + 3, S / 2 - 14, S / 2 - 13);
+
+  const map = new THREE.CanvasTexture(mc);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.needsUpdate = true;
+  const emissiveMap = new THREE.CanvasTexture(ec);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.needsUpdate = true;
+  return { map, emissiveMap };
+}
+
+/**
  * Adds crisp Ghibli pen-and-ink EdgesGeometry linework + 3-step MeshToonMaterial
- * onto cloned coastal house GLB scenes (zero corner cracks, super cheap on mobile!).
+ * onto cloned coastal house GLB scenes with per-house roof tile variation & crisp window mullions!
  */
 function stylizeCoastalHouse(
   source: THREE.Group,
   toonRamp: THREE.DataTexture,
+  roofTileTex: THREE.CanvasTexture,
+  winTex: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture },
   inkMat: THREE.LineBasicMaterial,
+  seed: number,
   winMatsOut: THREE.MeshStandardMaterial[],
   disposables: Array<{ dispose: () => void }>
 ): THREE.Group {
   const clone = source.clone(true);
   const edgeTargets: THREE.Mesh[] = [];
+  // Subtle per-house hue/value variation so neighboring roofs never look copy-pasted
+  const roofShift = (hash01(seed * 17.3) - 0.5) * 0.14;
+  const wallShift = (hash01(seed * 31.7) - 0.5) * 0.06;
+  const litMul = 0.72 + hash01(seed * 11.9) * 0.52;
 
   clone.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -303,17 +415,33 @@ function stylizeCoastalHouse(
 
       if (mName === "Mat_CT_Glass") {
         const wm = new THREE.MeshStandardMaterial({
-          color: "#3e6f8c",
-          roughness: 0.16,
-          metalness: 0.28,
-          emissive: "#ffd194",
-          emissiveIntensity: 0.05,
+          map: winTex.map,
+          emissiveMap: winTex.emissiveMap,
+          roughness: 0.18,
+          metalness: 0.24,
+          emissive: "#ffcf7a",
+          emissiveIntensity: 0.04,
+          toneMapped: true,
         });
+        wm.userData.nightMul = litMul;
         winMatsOut.push(wm);
         disposables.push(wm);
         return wm;
       }
 
+      const isRoof = mName.startsWith("Mat_CT_Roof");
+      if (isRoof) {
+        baseColor.offsetHSL(roofShift * 0.18, roofShift * 0.35, roofShift);
+        const rm = new THREE.MeshToonMaterial({
+          color: baseColor,
+          map: roofTileTex,
+          gradientMap: toonRamp,
+        });
+        disposables.push(rm);
+        return rm;
+      }
+
+      baseColor.offsetHSL(0, 0, wallShift);
       const tm = new THREE.MeshToonMaterial({
         color: baseColor,
         gradientMap: toonRamp,
@@ -340,9 +468,12 @@ function stylizeCoastalHouse(
 function updateCoastalWindowGlow(mats: THREE.MeshStandardMaterial[], dt: number): void {
   if (mats.length === 0) return;
   const tod = useBoatStore.getState().timeOfDay;
-  const target = tod === "night" ? 1.35 : tod === "sunset" ? 0.65 : 0.05;
+  // Soft warm amber night windows (~0.9 - 1.3 with per-house variation, never clipped yellow!)
+  const baseTarget = tod === "night" ? 1.08 : tod === "sunset" ? 0.56 : 0.04;
   const a = 1 - Math.exp(-3.5 * dt);
   for (const m of mats) {
+    const mul = typeof m.userData.nightMul === "number" ? m.userData.nightMul : 1;
+    const target = tod === "day" ? baseTarget : baseTarget * mul;
     m.emissiveIntensity += (target - m.emissiveIntensity) * a;
   }
 }
@@ -354,7 +485,9 @@ interface HousePlacement {
   y: number;
   z: number;
   rotY: number;
-  scale: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
 }
 
 interface BushCardSpec {
@@ -432,8 +565,19 @@ function CoastalSlopeTownInner() {
     });
     const bushTexPlain = createPaintedBushTexture(false);
     const bushTexFlower = createPaintedBushTexture(true);
+    const roofTileTex = createRoofTileTexture();
+    const winTex = createWindowTextures();
     const crossCardGeo = createCrossCardGeometry();
-    disposables.push(toonRamp, inkMat, bushTexPlain, bushTexFlower, crossCardGeo);
+    disposables.push(
+      toonRamp,
+      inkMat,
+      bushTexPlain,
+      bushTexFlower,
+      roofTileTex,
+      winTex.map,
+      winTex.emissiveMap,
+      crossCardGeo
+    );
 
     const roadHW = slopeRoad.width * 0.5;
     const widths: [number, number, number] = [7.4, 6.6, 7.0];
@@ -473,6 +617,9 @@ function CoastalSlopeTownInner() {
         const dirZ = -pt.nz * side;
         const rotY = Math.atan2(dirX, dirZ);
 
+        // Break up identical roofline strips with subtle height & depth variation!
+        const sy = 0.90 + hash01(seedBase + idx * 43.1) * 0.24;
+        const sz = 0.96 + hash01(seedBase + idx * 51.7) * 0.08;
         houses.push({
           id: `${side > 0 ? "r" : "l"}_${idx}`,
           variant,
@@ -480,7 +627,9 @@ function CoastalSlopeTownInner() {
           y: hy,
           z: hz,
           rotY,
-          scale: 1.0,
+          scaleX: 1.0,
+          scaleY: sy,
+          scaleZ: sz,
         });
 
         houseBoxes.push({
@@ -542,7 +691,9 @@ function CoastalSlopeTownInner() {
         y: uy,
         z: uz,
         rotY,
-        scale: 0.96,
+        scaleX: 0.96,
+        scaleY: 0.92 + hash01(i * 61.3) * 0.20,
+        scaleZ: 0.96,
       });
     }
 
@@ -567,12 +718,21 @@ function CoastalSlopeTownInner() {
       });
     }
 
-    // Stylize 3 base house templates
+    // Stylize 3 base house templates with per-house painted roof tiles & window mullions!
     const winMats: THREE.MeshStandardMaterial[] = [];
     const baseSources = [gTile.scene, gWood.scene, gTerra.scene];
-    const houseObjects = houses.map((h) => ({
+    const houseObjects = houses.map((h, hi) => ({
       ...h,
-      obj: stylizeCoastalHouse(baseSources[h.variant], toonRamp, inkMat, winMats, disposables),
+      obj: stylizeCoastalHouse(
+        baseSources[h.variant],
+        toonRamp,
+        roofTileTex,
+        winTex,
+        inkMat,
+        hi + 1,
+        winMats,
+        disposables
+      ),
     }));
 
     // Concrete utility poles + sagging overhead black power cables along the right curb
@@ -638,13 +798,13 @@ function CoastalSlopeTownInner() {
     const bushMatPlain = new THREE.MeshToonMaterial({
       map: bushTexPlain,
       gradientMap: toonRamp,
-      alphaTest: 0.44,
+      alphaTest: 0.54,
       side: THREE.DoubleSide,
     });
     const bushMatFlower = new THREE.MeshToonMaterial({
       map: bushTexFlower,
       gradientMap: toonRamp,
-      alphaTest: 0.44,
+      alphaTest: 0.54,
       side: THREE.DoubleSide,
     });
     disposables.push(bushMatPlain, bushMatFlower);
@@ -897,7 +1057,7 @@ function CoastalSlopeTownInner() {
           object={h.obj}
           position={[h.x, h.y, h.z]}
           rotation={[0, h.rotY, 0]}
-          scale={h.scale}
+          scale={[h.scaleX, h.scaleY, h.scaleZ]}
         />
       ))}
 

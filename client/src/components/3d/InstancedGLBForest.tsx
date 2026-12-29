@@ -76,7 +76,7 @@ function cloneAndFixMaterial(
   if (std.isMeshStandardMaterial) {
     if (foliage) {
       if (std.map || std.alphaMap || std.transparent || std.alphaTest > 0) {
-        std.alphaTest = 0.28;
+        std.alphaTest = 0.48;
         std.transparent = false;
         std.depthWrite = true;
       }

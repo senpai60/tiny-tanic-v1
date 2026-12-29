@@ -151,9 +151,12 @@ function buildGouacheHeroMaterial(
         shader.fragmentShader
           .replace(
             "#include <alphatest_fragment>",
-            `// Crisp feathery gouache brush-dab edge breakup so tiny blue sky gaps peek through close canopies
+            `// Crisp feathery gouache brush-dab edge breakup (dialed back at night for clean anime silhouettes!)
             float dab = dabHash(floor(vGouacheLocalPos.xy * 14.5 + vGouacheLocalPos.z * 9.0));
-            diffuseColor.a -= (1.0 - smoothstep(0.52, 0.90, diffuseColor.a)) * dab * 0.30;
+            diffuseColor.a -= (1.0 - smoothstep(0.56, 0.92, diffuseColor.a)) * dab * (0.26 * (1.0 - uIsNight * 0.78));
+            if (uIsNight > 0.35) {
+              diffuseColor.a = smoothstep(0.46, 0.62, diffuseColor.a);
+            }
             #include <alphatest_fragment>`
           )
           .replace(
