@@ -19,6 +19,7 @@ import {
 import type { BoxObstacle, CircleObstacle } from "./obstacleColliders";
 import { getTerrainHeight, sampleRoadSpline } from "./terrainUtils";
 import type { RoadDef } from "./terrainUtils";
+import { WETNESS_UNIFORM } from "./wetRoadShader";
 
 export const GIANT_TREE_MODEL_PATH = "/models/tree_town_giant.glb";
 export const HYDRANGEA_MODEL_PATH = "/models/bush_hydrangea.glb";
@@ -207,11 +208,24 @@ function buildCurbKomorebiMaterial(src: THREE.Material): THREE.MeshStandardMater
 
 function updateVendingGlow(mats: THREE.MeshStandardMaterial[], delta: number): void {
   if (mats.length === 0) return;
-  const isDay = useBoatStore.getState().timeOfDay === "day";
-  const target = isDay ? 0.35 : 1.75;
-  const a = 1 - Math.exp(-4.0 * Math.min(delta, 0.05));
+  const st = useBoatStore.getState();
+  const isNight = st.timeOfDay === "night";
+  const isSunset = st.timeOfDay === "sunset";
+  const wet = WETNESS_UNIFORM.value;
+  // Soft cool-cyan/cream backlit vending machine display popping cleanly at dusk, night & wet afternoons!
+  const target = isNight ? 2.85 : isSunset ? 2.15 : 0.45 + wet * 0.75;
+  const a = 1 - Math.exp(-5.0 * Math.min(delta, 0.05));
   for (const m of mats) {
     m.emissiveIntensity += (target - m.emissiveIntensity) * a;
+  }
+}
+
+function updateCurbSheen(mats: THREE.MeshStandardMaterial[]): void {
+  if (mats.length === 0) return;
+  const w = WETNESS_UNIFORM.value;
+  for (const m of mats) {
+    m.roughness = 0.88 - w * 0.56;
+    m.envMapIntensity = 0.35 + w * 0.95;
   }
 }
 
@@ -233,6 +247,7 @@ function InstancedTownAsset({
   const gltf = useGLTF(modelPath, true);
   const refs = useRef<(THREE.InstancedMesh | null)[]>([]);
   const vendMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  const curbMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
 
   const parts = useMemo(() => {
     const root = gltf.scene;
@@ -263,6 +278,11 @@ function InstancedTownAsset({
           cloned.side = THREE.DoubleSide;
           cloned.transparent = false;
         }
+        if (mode === "vending" && cloned.isMeshStandardMaterial && cloned.name === "Mat_Vend_Display") {
+          // Override dim baked GLTF emissiveFactor ([0.35]) with crisp soft cyan-cream drink glow
+          cloned.emissive.set("#d4f4ff");
+          cloned.toneMapped = false;
+        }
         cloned.roughness = mode === "giantTree" ? 0.94 : cloned.roughness ?? 0.85;
         cloned.envMapIntensity = label.includes("mirror_glass") ? 1.2 : 0.35;
         mat = cloned;
@@ -274,6 +294,7 @@ function InstancedTownAsset({
 
   useEffect(() => {
     const vMats: THREE.MeshStandardMaterial[] = [];
+    const cMats: THREE.MeshStandardMaterial[] = [];
     if (mode === "vending") {
       for (const p of parts) {
         const std = p.mat as THREE.MeshStandardMaterial;
@@ -281,10 +302,17 @@ function InstancedTownAsset({
           vMats.push(std);
         }
       }
+    } else if (mode === "curb") {
+      for (const p of parts) {
+        const std = p.mat as THREE.MeshStandardMaterial;
+        if (std.isMeshStandardMaterial) cMats.push(std);
+      }
     }
     vendMatsRef.current = vMats;
+    curbMatsRef.current = cMats;
     return () => {
       vendMatsRef.current = [];
+      curbMatsRef.current = [];
       for (const p of parts) {
         p.geo.dispose();
         p.mat.dispose();
@@ -294,6 +322,7 @@ function InstancedTownAsset({
 
   useFrame((_, delta) => {
     if (mode === "vending") updateVendingGlow(vendMatsRef.current, delta);
+    if (mode === "curb") updateCurbSheen(curbMatsRef.current);
   });
 
   useLayoutEffect(() => {
@@ -711,13 +740,14 @@ export default function TownCorridor() {
       }
     }
 
-    // 5. Tuck 5 Japanese glowing Drink Vending Machines beside Roast & Pine Café, Valley Mart, Gas Stop & main street walls!
+    // 5. Tuck 6 Japanese glowing Drink Vending Machines beside shops & main street curb lines
     const vendSpots: Array<[number, number, number]> = [
       [-349.5, 224.0, Math.PI * 0.22], // Beside Roast & Pine Café
       [-240.0, 265.0, -Math.PI * 0.78], // Beside Valley Mart
       [-144.0, 355.0, Math.PI * 0.22], // Beside Gas & Rest Stop
       [-308.0, 240.0, Math.PI * 0.72], // Near central town plaza
       [-382.0, 198.0, -Math.PI * 0.28], // Approach street near spawn
+      [-334.0, 232.0, Math.PI * 0.22], // Right-side curb next to veranda homes
     ];
     for (const [vx, vz, vrot] of vendSpots) {
       if (nearAnyOtherRoad(vx, vz, "", 0.8)) continue;
@@ -728,6 +758,28 @@ export default function TownCorridor() {
         rotY: vrot,
         scale: 1.04,
       });
+    }
+
+    // Extra dense framing clusters on open lawns beside veranda houses along the main town street
+    const lawnClusters: Array<[number, number, number]> = [
+      [-328.0, 226.0, 0.38],
+      [-318.0, 219.0, 0.38],
+      [-282.0, 246.0, -0.58],
+      [-270.0, 254.0, -0.58],
+    ];
+    for (const [lx, lz, lrot] of lawnClusters) {
+      const ly = getTerrainHeight(lx, lz, mapData) - 0.05;
+      addBushCluster(lx, lz, 4, 2.3, true);
+      if (wallItems.length < maxWalls && !wallItems.some((w) => Math.hypot(w.x - lx, w.z - lz) < 3.4) && !nearAnyOtherRoad(lx, lz, "", 2.0)) {
+        wallItems.push({ x: lx, y: ly, z: lz, rotY: lrot, scale: 1 });
+        wCols.push({ x: lx, z: lz, hx: 2.0, hz: 0.2, cosY: Math.cos(lrot), sinY: Math.sin(lrot) });
+      }
+      if (bikeItems.length < maxBikes && !nearAnyOtherRoad(lx + 0.8, lz + 0.5, "", 1.5)) {
+        bikeItems.push({ x: lx + 0.8, y: ly + 0.05, z: lz + 0.5, rotY: lrot + 0.12, scale: 1 });
+      }
+      if (potItems.length < maxPots && !nearAnyOtherRoad(lx - 0.7, lz + 0.4, "", 1.4)) {
+        potItems.push({ x: lx - 0.7, y: ly + 0.05, z: lz + 0.4, rotY: lrot, scale: 1.12 });
+      }
     }
 
     // Extra potted plants framing Café, Valley Mart & selected town house porches

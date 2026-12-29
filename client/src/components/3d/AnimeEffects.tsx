@@ -223,25 +223,56 @@ export function AnimeSkyDome({
     };
   }, [material]);
 
+  const targetRef = useRef({
+    zenith: new THREE.Color(SKY_PALETTES.day.zenith),
+    mid: new THREE.Color(SKY_PALETTES.day.mid),
+    horizon: new THREE.Color(SKY_PALETTES.day.horizon),
+    horizonGlow: new THREE.Color(SKY_PALETTES.day.horizonGlow),
+    cloudTop: new THREE.Color(SKY_PALETTES.day.cloudTop),
+    cloudMid: new THREE.Color(SKY_PALETTES.day.cloudMid),
+    cloudShade: new THREE.Color(SKY_PALETTES.day.cloudShade),
+    glow: new THREE.Color(SKY_PALETTES.day.glow),
+    sunDir: new THREE.Vector3(...sunPos).normalize(),
+    isNight: 0,
+  });
+
   useEffect(() => {
-    const m = matRef.current;
-    if (!m) return;
     const p = SKY_PALETTES[timeOfDay];
-    m.uniforms.uZenith.value.set(p.zenith);
-    m.uniforms.uMid.value.set(p.mid);
-    m.uniforms.uHorizon.value.set(p.horizon);
-    m.uniforms.uHorizonGlow.value.set(p.horizonGlow);
-    m.uniforms.uCloudTop.value.set(p.cloudTop);
-    m.uniforms.uCloudMid.value.set(p.cloudMid);
-    m.uniforms.uCloudShade.value.set(p.cloudShade);
-    m.uniforms.uGlow.value.set(p.glow);
-    m.uniforms.uSunDir.value.set(...sunPos).normalize();
-    m.uniforms.uIsNight.value = timeOfDay === "night" ? 1.0 : 0.0;
+    const t = targetRef.current;
+    t.zenith.set(p.zenith);
+    t.mid.set(p.mid);
+    t.horizon.set(p.horizon);
+    t.horizonGlow.set(p.horizonGlow);
+    t.cloudTop.set(p.cloudTop);
+    t.cloudMid.set(p.cloudMid);
+    t.cloudShade.set(p.cloudShade);
+    t.glow.set(p.glow);
+    t.sunDir.set(...sunPos).normalize();
+    t.isNight = timeOfDay === "night" ? 1.0 : 0.0;
   }, [timeOfDay, sunPos]);
 
   useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
     const m = matRef.current;
-    if (m) m.uniforms.uTime.value += Math.min(delta, 0.05);
+    if (m) {
+      m.uniforms.uTime.value += dt;
+      // Smooth color & sun-direction transition across Day / Sunset / Night (zero snapping!)
+      const a = 1 - Math.exp(-3.2 * dt);
+      const t = targetRef.current;
+      const wet = useBoatStore.getState().isRaining ? 1.0 : 0.0;
+      m.uniforms.uZenith.value.lerp(t.zenith, a);
+      m.uniforms.uMid.value.lerp(t.mid, a);
+      m.uniforms.uHorizon.value.lerp(t.horizon, a);
+      m.uniforms.uHorizonGlow.value.lerp(t.horizonGlow, a);
+      m.uniforms.uCloudTop.value.lerp(t.cloudTop, a);
+      m.uniforms.uCloudMid.value.lerp(t.cloudMid, a);
+      // Slightly deepen cloud belly tint during wet weather for cozy overcast harmony
+      const wetBelly = t.cloudShade.clone().multiplyScalar(1 - wet * 0.22);
+      m.uniforms.uCloudShade.value.lerp(wetBelly, a);
+      m.uniforms.uGlow.value.lerp(t.glow, a);
+      m.uniforms.uSunDir.value.lerp(t.sunDir, a).normalize();
+      m.uniforms.uIsNight.value += (t.isNight - m.uniforms.uIsNight.value) * a;
+    }
     const dome = domeRef.current;
     if (dome) dome.position.copy(state.camera.position);
   });

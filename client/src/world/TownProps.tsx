@@ -14,6 +14,7 @@ import { useAnimeWaterMaterial } from "./useAnimeWaterMaterial";
 import { registerDrivableMesh } from "./colliderRegistry";
 import { TOWN_STREAM_POINTS, WISTERIA_RIVER_POINTS } from "./generateOpenWorldMap";
 import { getTerrainHeight, sampleRoadSpline } from "./terrainUtils";
+import { WETNESS_UNIFORM } from "./wetRoadShader";
 
 export const HOUSE_TERRACOTTA_PATH = "/models/house_terracotta.glb";
 export const HOUSE_TEAL_PATH = "/models/house_teal.glb";
@@ -41,13 +42,33 @@ interface TownPlacement {
 
 function updateWindowGlow(mats: THREE.MeshStandardMaterial[], delta: number): void {
   if (mats.length === 0) return;
-  const tod = useBoatStore.getState().timeOfDay;
-  const isDay = tod === "day";
-  const target = isDay ? 0.05 : 2.4;
-  const a = 1 - Math.exp(-4.0 * Math.min(delta, 0.05));
+  const st = useBoatStore.getState();
+  const tod = st.timeOfDay;
+  const isNight = tod === "night";
+  const isSunset = tod === "sunset";
+  const wet = WETNESS_UNIFORM.value;
+  const a = 1 - Math.exp(-5.0 * Math.min(delta, 0.05));
   for (const m of mats) {
+    const mn = m.name.toLowerCase();
+    const isLantern = mn.includes("lantern") || mn.includes("bulb") || mn.includes("lamp");
+    // Strong warm amber (#ffb347) in NIGHT & SUNSET, crisp dark slate in DAY, cozy subtle glow on wet days
+    const target = isNight
+      ? isLantern
+        ? 3.2
+        : 2.85
+      : isSunset
+        ? isLantern
+          ? 2.2
+          : 1.85
+        : isLantern
+          ? 0.06 + wet * 0.95
+          : 0.04 + wet * 0.42;
     m.emissiveIntensity += (target - m.emissiveIntensity) * a;
-    m.color.set(isDay ? "#6f8a9c" : "#ffffff");
+    if (!isLantern) {
+      m.color.set(isNight || isSunset ? "#ffe8bf" : wet > 0.35 ? "#8aa2b2" : "#5e788a");
+    } else {
+      m.color.set(isNight || isSunset || wet > 0.35 ? "#fff0c4" : "#e8e0cc");
+    }
   }
 }
 
@@ -111,10 +132,26 @@ function InstancedTownGLB({
       if (!m) return;
       const g = obj.geometry.clone();
       g.applyMatrix4(obj.matrixWorld);
+      // Re-anchor HouseV_Lantern flush up beneath the engawa veranda roof soffit (zero floating gap!)
+      if (obj.name.toLowerCase().includes("housev_lantern")) {
+        g.translate(0, 0.26, 0);
+      }
       g.computeBoundingSphere();
-      const mat = m.clone();
+      const mat = m.clone() as THREE.MeshStandardMaterial;
       const mn = mat.name.toLowerCase();
-      const skipOutline = mn.includes("glow") || mn.includes("light");
+      if (
+        mat.isMeshStandardMaterial &&
+        (mn.includes("window_glow") ||
+          mn.includes("door_glow") ||
+          mn.includes("lantern") ||
+          mn.includes("lamp_bulb") ||
+          mn.includes("bulb"))
+      ) {
+        // Override dim baked GLTF emissiveFactor ([0.12..0.15]) with vivid warm amber (#ffb347)!
+        mat.emissive.set("#ffb347");
+        mat.toneMapped = false;
+      }
+      const skipOutline = mn.includes("glow") || mn.includes("light") || mn.includes("bulb") || mn.includes("lantern");
       out.push({ key: `${obj.uuid}-${idx++}`, geo: g, mat, skipOutline });
     });
     return out;
@@ -126,7 +163,15 @@ function InstancedTownGLB({
     const wins: THREE.MeshStandardMaterial[] = [];
     for (const p of parts) {
       const std = p.mat as THREE.MeshStandardMaterial;
-      if (std.isMeshStandardMaterial && (std.name === "Mat_Window_Glow" || std.name === "Mat_Door_Glow")) {
+      const mn = std.name.toLowerCase();
+      if (
+        std.isMeshStandardMaterial &&
+        (mn.includes("window_glow") ||
+          mn.includes("door_glow") ||
+          mn.includes("lantern") ||
+          mn.includes("lamp_bulb") ||
+          mn.includes("bulb"))
+      ) {
         wins.push(std);
       }
     }
@@ -223,7 +268,13 @@ function GroundedGLBModel({
         const list = Array.isArray(obj.material) ? obj.material : [obj.material];
         const clonedList = list.map((raw) => {
           const m = raw.clone() as THREE.MeshStandardMaterial;
-          if (m.isMeshStandardMaterial && (m.name === "Mat_Window_Glow" || m.name === "Mat_Door_Glow")) {
+          const mn = m.name.toLowerCase();
+          if (
+            m.isMeshStandardMaterial &&
+            (mn.includes("window_glow") || mn.includes("door_glow") || mn.includes("lantern"))
+          ) {
+            m.emissive.set("#ffb347");
+            m.toneMapped = false;
             wins.push(m);
           }
           return m;
@@ -379,6 +430,9 @@ function ParkingBay({ x, y, z, color }: { x: number; y: number; z: number; color
 export default function TownProps() {
   const mapData = useForestMapStore((s) => s.mapData);
   const terrainVersion = useForestMapStore((s) => s.terrainVersion);
+  const timeOfDay = useBoatStore((s) => s.timeOfDay);
+  const isRaining = useBoatStore((s) => s.isRaining);
+  const isEveningOrWet = timeOfDay !== "day" || isRaining;
   const tripPrep = useBoatStore((s) => s.tripPrep);
   const woodPBR = useWoodPBR(2, 1);
   const pavingPBR = usePavingPBR(4, 4);
@@ -678,9 +732,18 @@ export default function TownProps() {
         <mesh position={[0, 0.88, 0]} rotation={[-Math.PI / 2, 0, 0]} material={riverWaterMat}>
           <circleGeometry args={[2.45, 18]} />
         </mesh>
-        <mesh position={[0, 1.9, 0]}>
-          <sphereGeometry args={[0.42, 10, 10]} />
-          <meshStandardMaterial color="#e0f2fe" emissive="#7dd3fc" emissiveIntensity={1.2} toneMapped={false} />
+        {/* Solid stone spout pedestal anchoring the fountain finial (no floating sphere!) */}
+        <mesh position={[0, 1.25, 0]} castShadow={!IS_MOBILE_GPU} receiveShadow>
+          <cylinderGeometry args={[0.24, 0.36, 0.92, 12]} />
+          <meshStandardMaterial color="#94a3b8" roughness={0.86} />
+        </mesh>
+        <mesh position={[0, 1.82, 0]}>
+          <sphereGeometry args={[0.32, 12, 10]} />
+          <meshStandardMaterial
+            color={isEveningOrWet ? "#e0f2fe" : "#cbd5e1"}
+            emissive="#7dd3fc"
+            emissiveIntensity={timeOfDay !== "day" ? 0.9 : 0.0}
+          />
         </mesh>
       </group>
 
@@ -821,10 +884,10 @@ export default function TownProps() {
         <meshStandardMaterial color="#ffffff" roughness={0.86} flatShading />
       </instancedMesh>
 
-      {/* Fairy lights */}
-      {fairyPositions.length > 0 && (
+      {/* Stray unattached mid-air daytime orbs removed; keep warm anchored Café patio string strictly at dusk/night */}
+      {fairyPositions.length > 0 && timeOfDay !== "day" && (
         <instancedMesh ref={fairyRef} args={[fairyGeo, undefined, fairyPositions.length]}>
-          <meshStandardMaterial color="#fff7ed" emissive="#fdba74" emissiveIntensity={2.1} toneMapped={false} />
+          <meshStandardMaterial color="#fff7ed" emissive="#fdba74" emissiveIntensity={1.65} toneMapped={false} />
         </instancedMesh>
       )}
     </group>

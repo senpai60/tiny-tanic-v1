@@ -202,13 +202,14 @@ function CameraRig() {
         const targetDist = baseDist + speedNorm * (mode === 0 ? 0.95 : 1.25);
         camDistRef.current += (targetDist - camDistRef.current) * (1 - Math.exp(-3.4 * dt));
 
-        // Wide, calm Forza Horizon FOV sweep (58° cockpit showing full wheel/dash/road, 54°–61° close chase, 52°–58° far)
+        // Wide, calm Forza Horizon FOV sweep with subtle speed-linked breathing in chase views
+        const fovBreath = Math.sin(state.clock.elapsedTime * 1.4) * 0.52 * speedNorm;
         const targetFov =
           mode === 2
             ? 58
             : mode === 0
-              ? 54 + speedNorm * 7
-              : 52 + speedNorm * 6;
+              ? 54 + speedNorm * 7 + fovBreath
+              : 52 + speedNorm * 6 + fovBreath * 0.8;
         camFovRef.current += (targetFov - camFovRef.current) * (1 - Math.exp(-3.2 * dt));
         if (persp.isPerspectiveCamera && Math.abs(persp.fov - camFovRef.current) > 0.04) {
           persp.fov = camFovRef.current;

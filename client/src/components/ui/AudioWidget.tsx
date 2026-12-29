@@ -3,7 +3,14 @@ import { audioManager } from "../../audio/AudioManager";
 import { RADIO_TRACKS } from "../../config/radioTracks";
 import { emitStatePatch } from "../../network/socketClient";
 import { useBoatStore } from "../../store/useBoatStore";
+import type { TimeOfDay } from "../../store/useBoatStore";
 import { useMultiplayerStore } from "../../store/useMultiplayerStore";
+
+const TIME_MODES: ReadonlyArray<{ id: TimeOfDay; label: string; activeBg: string; activeColor: string }> = [
+  { id: "day", label: "DAY", activeBg: "rgba(56, 189, 248, 0.28)", activeColor: "#bae6fd" },
+  { id: "sunset", label: "SUNSET", activeBg: "rgba(251, 146, 60, 0.32)", activeColor: "#fed7aa" },
+  { id: "night", label: "NIGHT", activeBg: "rgba(129, 140, 248, 0.34)", activeColor: "#e0e7ff" },
+];
 
 /**
  * Top-HUD Master Mute/Volume pill + synced dark-glass Car & Cabin Radio widget.
@@ -17,6 +24,7 @@ export default function AudioWidget() {
   const radio = useBoatStore((state) => state.radio);
   const showTouchControls = useBoatStore((state) => state.showTouchControls);
   const graphicsQuality = useBoatStore((state) => state.graphicsQuality);
+  const timeOfDay = useBoatStore((state) => state.timeOfDay);
   const isRaining = useBoatStore((state) => state.isRaining);
   const setField = useBoatStore((state) => state.setField);
 
@@ -90,8 +98,11 @@ export default function AudioWidget() {
           top: 18,
           right: 18,
           display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "flex-end",
           alignItems: "center",
-          gap: 8,
+          gap: 6,
+          maxWidth: "calc(100vw - 36px)",
           padding: "5px 11px",
           borderRadius: 999,
           border: "1px solid rgba(255, 255, 255, 0.2)",
@@ -156,6 +167,46 @@ export default function AudioWidget() {
             cursor: "pointer",
           }}
         />
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 2,
+            padding: "2px",
+            borderRadius: 999,
+            background: "rgba(255, 255, 255, 0.08)",
+          }}
+          role="group"
+          aria-label="Time of day"
+        >
+          {TIME_MODES.map((m) => {
+            const active = timeOfDay === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setField("timeOfDay", m.id);
+                  emitStatePatch({ timeOfDay: m.id });
+                }}
+                title={`Switch to ${m.id}`}
+                style={{
+                  background: active ? m.activeBg : "transparent",
+                  border: "none",
+                  borderRadius: 999,
+                  padding: "2px 6px",
+                  color: active ? m.activeColor : "rgba(203, 213, 225, 0.65)",
+                  fontSize: 10,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  letterSpacing: "0.02em",
+                }}
+              >
+                {m.label}
+              </button>
+            );
+          })}
+        </div>
         <button
           type="button"
           onClick={() => {

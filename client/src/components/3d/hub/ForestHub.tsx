@@ -183,40 +183,44 @@ export default function ForestHub() {
       rotY: b.rotY,
     }));
 
-    // Dense painted forest wall blanketing mountain slopes directly behind Pinehaven Town (1 draw call!)
-    const backdropCap = IS_MOBILE_GPU ? 340 : 680;
+    // Dense painted forest wall blanketing mountain slopes directly behind Pinehaven Town & veranda homes (1 draw call!)
+    const backdropCap = IS_MOBILE_GPU ? 540 : 1150;
     const backdrop: Array<{ x: number; y: number; z: number; scale: number; rotY: number }> = [];
     const hashB = (n: number) => {
       const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
       return s - Math.floor(s);
     };
-    const MIN_BACK_NY = Math.cos((46 * Math.PI) / 180);
-    for (let i = 0; i < backdropCap * 2 && backdrop.length < backdropCap; i++) {
-      const band = i % 3;
+    const MIN_BACK_NY = Math.cos((48 * Math.PI) / 180);
+    for (let i = 0; i < backdropCap * 2.5 && backdrop.length < backdropCap; i++) {
+      const band = i % 4;
       let bx: number;
       let bz: number;
       if (band === 0) {
-        // North ridge rising directly behind Pinehaven Town & Roast & Pine Café
-        bx = -680 + hashB(i * 7.3) * 580;
-        bz = -150 + hashB(i * 11.7) * 265;
+        // Thick North mountain ridge rising directly behind veranda houses & Roast & Pine Café
+        bx = -740 + hashB(i * 7.3) * 660;
+        bz = -180 + hashB(i * 11.7) * 345;
       } else if (band === 1) {
         // West hillside enclosing town valley
-        bx = -760 + hashB(i * 5.9) * 310;
-        bz = 100 + hashB(i * 13.1) * 340;
-      } else {
+        bx = -780 + hashB(i * 5.9) * 335;
+        bz = 80 + hashB(i * 13.1) * 380;
+      } else if (band === 2) {
         // East-north ridge framing behind Valley Mart / town bridge
-        bx = -180 + hashB(i * 17.3) * 260;
-        bz = -120 + hashB(i * 3.7) * 250;
+        bx = -220 + hashB(i * 17.3) * 320;
+        bz = -140 + hashB(i * 3.7) * 285;
+      } else {
+        // South-west perimeter hills behind town
+        bx = -620 + hashB(i * 29.1) * 480;
+        bz = 360 + hashB(i * 41.3) * 130;
       }
-      if (getRoadEdgeClearance(bx, bz, mapData) < 6.5) continue;
+      if (getRoadEdgeClearance(bx, bz, mapData) < 6.0) continue;
       const by = getTerrainHeight(bx, bz, mapData);
-      if (by < 9.5) continue; // Keep town valley floor & streams open — blanket the slopes behind roofs!
+      if (by < 8.5) continue;
       if (getTerrainNormal(bx, bz, mapData, tmpN).y < MIN_BACK_NY) continue;
       backdrop.push({
         x: bx,
-        y: by - 1.2,
+        y: by - 1.4,
         z: bz,
-        scale: 1.05 + hashB(i * 19.3) * 0.72,
+        scale: 1.15 + hashB(i * 19.3) * 0.85,
         rotY: hashB(i * 23.7) * Math.PI * 2,
       });
     }

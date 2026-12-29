@@ -1,5 +1,5 @@
 import { RADIO_TRACKS } from "../config/radioTracks";
-import { boatPhysics } from "../store/boatInput";
+import { boatInput, boatPhysics } from "../store/boatInput";
 import { carPhysics } from "../store/hubState";
 import { useBoatStore } from "../store/useBoatStore";
 
@@ -340,12 +340,16 @@ class AudioManager {
     );
     this.sizzleGain?.gain.setTargetAtTime(cookingNow ? 0.085 : 0, now, 0.18);
 
-    // Reactive car engine hum (HUB_FOREST while seated in car)
+    // Reactive car engine hum (HUB_FOREST while seated in car) with gentle wet-surface/brake ducking
+    // (Leaves Car Radio completely untouched!)
     if (this.engineGain && this.engineOsc) {
       const inCar = store.gamePhase === "HUB_FOREST" && store.hubMode !== "ROAMING";
       const spd = Math.min(1, Math.abs(carPhysics.speed) / 14);
-      this.engineGain.gain.setTargetAtTime(inCar ? 0.04 + spd * 0.09 : 0, now, 0.1);
-      this.engineOsc.frequency.setTargetAtTime(52 + spd * 64, now, 0.08);
+      const isBraking = (boatInput.keyboard.backward || boatInput.touch.backward) && carPhysics.speed > 0.6;
+      const wetDuck = store.isRaining ? 0.84 : 1.0;
+      const brakeDuck = isBraking ? 0.72 : 1.0;
+      this.engineGain.gain.setTargetAtTime(inCar ? (0.04 + spd * 0.09) * wetDuck * brakeDuck : 0, now, 0.1);
+      this.engineOsc.frequency.setTargetAtTime(52 + spd * 64 * (isBraking ? 0.88 : 1.0), now, 0.08);
     }
 
     // Reactive electric trolling motor hum (RIVER_VOYAGE)

@@ -13,6 +13,7 @@ import { damp, dampAngle } from "../../../utils/math";
 import { sampleDrivableSurface } from "../../../world/colliderRegistry";
 import { resolveObstaclePush } from "../../../world/obstacleColliders";
 import { getSurfaceHeight, getTerrainDims, getTerrainHeight, getTerrainNormal } from "../../../world/terrainUtils";
+import { WETNESS_UNIFORM } from "../../../world/wetRoadShader";
 import { StylizedCharacterMesh } from "../parts/Character";
 
 // Unity-style 4-wheel raycast suspension constants (60Hz fixed-timestep rigid body)
@@ -178,11 +179,15 @@ function applySuvRigFrame(
     rr.position.y += (wheelBaseY.rr + wheelOffsets[3] - rr.position.y) * sLerp;
   }
 
-  // Smoothly rotate rigged RHD Steering_Wheel (~190 deg lock-to-lock around its tilted local Z column axis!)
+  // Smoothly rotate rigged RHD Steering_Wheel strictly clamped to [-3.32, +3.32] rad around local Z
   if (steeringWheel) {
     const steerNorm = Math.max(-1, Math.min(1, steer / 0.42));
-    const targetSW = -steerNorm * 3.32;
-    steeringWheel.rotation.z = THREE.MathUtils.damp(steeringWheel.rotation.z, targetSW, 10, dt);
+    const targetSW = THREE.MathUtils.clamp(-steerNorm * 3.32, -3.32, 3.32);
+    steeringWheel.rotation.z = THREE.MathUtils.clamp(
+      THREE.MathUtils.damp(steeringWheel.rotation.z, targetSW, 10, dt),
+      -3.32,
+      3.32
+    );
   }
 
   // Hide exterior BackSide ink outline while inside the cabin so zero dark edges clip inward
@@ -190,24 +195,29 @@ function applySuvRigFrame(
     h.visible = !interiorActive;
   }
 
-  // Crystal-clear windshield in RHD interior mode vs darker reflective slate-blue exterior glass
+  // Crystal-clear windshield in RHD interior mode (depthWrite: false avoids Z-fighting!)
   for (const gm of glassMats) {
-    const targetOp = interiorActive ? 0.06 : 0.86;
+    const targetOp = interiorActive ? 0.05 : 0.86;
     gm.opacity = targetOp;
+    gm.depthWrite = !interiorActive;
     gm.side = interiorActive ? THREE.FrontSide : THREE.DoubleSide;
     gm.color.set(interiorActive ? "#b8dcf2" : "#1d303d");
-    gm.envMapIntensity = interiorActive ? 0.15 : 1.35;
+    gm.envMapIntensity = interiorActive ? 0.12 : 1.35;
   }
 
-  const targetHead = isDay ? 1.0 : 4.5;
+  // Tie headlights & taillights to BOTH timeOfDay and continuous wetness (cozy overcast wet pop!)
+  const wet = WETNESS_UNIFORM.value;
+  const targetHead = isDay ? 1.0 + wet * 1.4 : 4.6;
   const hLerp = 1 - Math.exp(-6 * dt);
   for (const m of headMats) {
     m.emissiveIntensity += (targetHead - m.emissiveIntensity) * hLerp;
   }
 
-  const targetTail = braking ? 4.2 : isDay ? 0.25 : 1.35;
+  const targetTail = braking ? 4.8 : isDay ? 0.25 + wet * 0.85 : 2.15 + wet * 0.45;
   const tLerp = 1 - Math.exp(-10 * dt);
   for (const m of tailMats) {
+    m.emissive.set("#ff2e24"); // Crisp ruby-red taillight glow (overrides grey GLTF factor [0.25])
+    m.toneMapped = false;
     m.emissiveIntensity += (targetTail - m.emissiveIntensity) * tLerp;
   }
 
@@ -532,6 +542,8 @@ export default function HubCar() {
   const lastGearRef = useRef(1);
   const shiftDipRef = useRef(0);
   const eyeWorldRef = useRef(new THREE.Vector3());
+  const headLightRef = useRef<THREE.PointLight>(null);
+  const brakeLightRef = useRef<THREE.PointLight>(null);
   const chassisQuatRef = useRef(new THREE.Quaternion());
   const headOffsetQuatRef = useRef(new THREE.Quaternion());
   const headEulerRef = useRef(new THREE.Euler(0, 0, 0, "YXZ"));
@@ -540,7 +552,6 @@ export default function HubCar() {
   const players = useMultiplayerStore((state) => state.players);
   const selfId = useMultiplayerStore((state) => state.selfId);
   const hubMode = useBoatStore((state) => state.hubMode);
-  const isNightOrSunset = useBoatStore((state) => state.timeOfDay !== "day");
 
   const driverSnap = carState.driverId ? players[carState.driverId] : null;
   const passengerSnap = carState.passengerId ? players[carState.passengerId] : null;
@@ -617,12 +628,15 @@ export default function HubCar() {
       const dirSign = carPhysics.speed >= -0.05 ? 1 : -1;
 
       // Real-car illusion: progressive steering-rack turn-in + self-centering return + yaw angular inertia!
+      // Slightly reduced lateral grip on wet asphalt for authentic rainy-road cruising!
+      const isWetRoad = useBoatStore.getState().isRaining;
+      const wetGrip = isWetRoad ? 0.86 : 1.0;
       const isSteering = Math.abs(steer) > 0.01;
-      const rackRate = isSteering ? 4.6 : 3.8;
+      const rackRate = (isSteering ? 4.6 : 3.8) * (isWetRoad ? 0.88 : 1.0);
       steerInputSmoothRef.current = damp(steerInputSmoothRef.current, -steer, rackRate, dt);
       const targetYawRate =
-        steerInputSmoothRef.current * CAR_TURN_RATE * lowSpeedRamp * highSpeedCalm * dirSign;
-      yawRateRef.current = damp(yawRateRef.current, targetYawRate, 4.2, dt);
+        steerInputSmoothRef.current * CAR_TURN_RATE * lowSpeedRamp * highSpeedCalm * dirSign * wetGrip;
+      yawRateRef.current = damp(yawRateRef.current, targetYawRate, isWetRoad ? 3.1 : 4.2, dt);
 
       carPhysics.rotY += yawRateRef.current * dt;
       carPhysics.steerAngle = damp(
@@ -848,6 +862,16 @@ export default function HubCar() {
     wheelSpinRef.current = carPhysics.wheelSpin;
     wheelSteerRef.current = carPhysics.steerAngle;
     brakingRef.current = (isLocalDriver && throttle < 0) || carPhysics.speed < -0.15;
+    const isTwilightOrNight = store.timeOfDay !== "day";
+    const wetVal = WETNESS_UNIFORM.value;
+    if (headLightRef.current) {
+      const targetHeadInt = isTwilightOrNight ? 11.5 : wetVal * 5.2;
+      headLightRef.current.intensity += (targetHeadInt - headLightRef.current.intensity) * (1 - Math.exp(-6 * dt));
+    }
+    if (brakeLightRef.current) {
+      const targetBrakeInt = brakingRef.current ? 6.8 : isTwilightOrNight ? 2.4 : wetVal * 1.6;
+      brakeLightRef.current.intensity += (targetBrakeInt - brakeLightRef.current.intensity) * (1 - Math.exp(-12 * dt));
+    }
 
     // Heavily filtered acceleration so frame-time fluctuations never cause chassis shake
     const rawAccel = Math.max(-12, Math.min(12, (carPhysics.speed - prevSpeedRef.current) / Math.max(dt, 0.008)));
@@ -920,16 +944,24 @@ export default function HubCar() {
           </Suspense>
         </CarErrorBoundary>
 
-        {/* Subtle headlight road spill light active at twilight/night */}
-        {isNightOrSunset && (
-          <pointLight
-            position={[0, 0.85, -4.8]}
-            color="#fde68a"
-            intensity={11}
-            distance={16}
-            decay={2}
-          />
-        )}
+        {/* Smooth headlight road spill light driven by both timeOfDay & wetness (zero mount/recompile hitch!) */}
+        <pointLight
+          ref={headLightRef}
+          position={[0, 0.85, -4.8]}
+          color="#fde68a"
+          intensity={0}
+          distance={16}
+          decay={2}
+        />
+        {/* Subtle low ruby-red ground-bounce taillight glow (won't wash out white license plate!) */}
+        <pointLight
+          ref={brakeLightRef}
+          position={[0, 0.42, 2.85]}
+          color="#ff2e24"
+          intensity={0}
+          distance={7.5}
+          decay={2}
+        />
 
         {!HIDE_AVATAR_INSIDE_CAR && driverColor && (
           <SeatedAvatar color={driverColor} position={DRIVER_SEAT_OFFSET} />

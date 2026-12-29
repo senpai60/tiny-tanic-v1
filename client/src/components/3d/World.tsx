@@ -367,9 +367,18 @@ function SunLightRig({
 }) {
   const dirRef = useRef<THREE.DirectionalLight>(null);
   const { scene } = useThree();
-  const sunOffset = useMemo(() => new THREE.Vector3(...lightPos), [lightPos]);
+  const targetOffsetRef = useRef(new THREE.Vector3(...lightPos));
+  const curOffsetRef = useRef(new THREE.Vector3(...lightPos));
+  const targetColorRef = useRef(new THREE.Color(color));
+  const targetIntensityRef = useRef(intensity);
   const targetObj = useMemo(() => new THREE.Object3D(), []);
   const smoothTargetRef = useRef(new THREE.Vector3(0, 0, 0));
+
+  useEffect(() => {
+    targetOffsetRef.current.set(...lightPos);
+    targetColorRef.current.set(color);
+    targetIntensityRef.current = intensity;
+  }, [lightPos, color, intensity]);
 
   useEffect(() => {
     scene.add(targetObj);
@@ -388,6 +397,7 @@ function SunLightRig({
     const st = useBoatStore.getState();
     const dt = Math.min(delta, 0.05);
     const smooth = 1 - Math.exp(-8 * dt);
+    const lightLerp = 1 - Math.exp(-3.0 * dt);
 
     let tx = 0;
     let ty = 0;
@@ -409,9 +419,18 @@ function SunLightRig({
     cur.y += (ty - cur.y) * smooth;
     cur.z += (tz - cur.z) * smooth;
 
+    const wetDim = st.isRaining && st.timeOfDay === "day" ? 0.78 : st.isRaining ? 0.88 : 1.0;
+    curOffsetRef.current.lerp(targetOffsetRef.current, lightLerp);
+    d.color.lerp(targetColorRef.current, lightLerp);
+    d.intensity += (targetIntensityRef.current * wetDim - d.intensity) * lightLerp;
+
     targetObj.position.copy(cur);
     targetObj.updateMatrixWorld();
-    d.position.set(cur.x + sunOffset.x, cur.y + sunOffset.y, cur.z + sunOffset.z);
+    d.position.set(
+      cur.x + curOffsetRef.current.x,
+      cur.y + curOffsetRef.current.y,
+      cur.z + curOffsetRef.current.z
+    );
   });
 
   return (
@@ -1253,6 +1272,105 @@ function ReflectiveWater({
   return <group ref={containerRef} />;
 }
 
+function lerpAtmosphere(
+  bgObj: THREE.Color | null,
+  fogObj: THREE.FogExp2 | null,
+  ambObj: THREE.AmbientLight | null,
+  hemiObj: THREE.HemisphereLight | null,
+  tBg: THREE.Color,
+  tFog: THREE.Color,
+  tSky: THREE.Color,
+  tGnd: THREE.Color,
+  tDen: number,
+  tAmb: number,
+  tHemi: number,
+  a: number
+): void {
+  if (bgObj) bgObj.lerp(tBg, a);
+  if (fogObj) {
+    fogObj.color.lerp(tFog, a);
+    fogObj.density += (tDen - fogObj.density) * a;
+  }
+  if (ambObj) ambObj.intensity += (tAmb - ambObj.intensity) * a;
+  if (hemiObj) {
+    hemiObj.color.lerp(tSky, a);
+    hemiObj.groundColor.lerp(tGnd, a);
+    hemiObj.intensity += (tHemi - hemiObj.intensity) * a;
+  }
+}
+
+function SmoothAtmosphereRig({
+  bg,
+  fog,
+  fogDensity,
+  ambient,
+  hemiSky,
+  hemiGround,
+  hemiIntensity,
+}: {
+  bg: string;
+  fog: string;
+  fogDensity: number;
+  ambient: number;
+  hemiSky: string;
+  hemiGround: string;
+  hemiIntensity: number;
+}) {
+  const bgRef = useRef<THREE.Color>(null);
+  const fogRef = useRef<THREE.FogExp2>(null);
+  const ambRef = useRef<THREE.AmbientLight>(null);
+  const hemiRef = useRef<THREE.HemisphereLight>(null);
+  const tBg = useRef(new THREE.Color(bg));
+  const tFog = useRef(new THREE.Color(fog));
+  const tSky = useRef(new THREE.Color(hemiSky));
+  const tGnd = useRef(new THREE.Color(hemiGround));
+  const tDen = useRef(fogDensity);
+  const tAmb = useRef(ambient);
+  const tHemi = useRef(hemiIntensity);
+
+  useEffect(() => {
+    tBg.current.set(bg);
+    tFog.current.set(fog);
+    tSky.current.set(hemiSky);
+    tGnd.current.set(hemiGround);
+    tDen.current = fogDensity;
+    tAmb.current = ambient;
+    tHemi.current = hemiIntensity;
+  }, [bg, fog, fogDensity, ambient, hemiSky, hemiGround, hemiIntensity]);
+
+  useFrame((_, delta) => {
+    const a = 1 - Math.exp(-3.0 * Math.min(delta, 0.05));
+    lerpAtmosphere(
+      bgRef.current,
+      fogRef.current,
+      ambRef.current,
+      hemiRef.current,
+      tBg.current,
+      tFog.current,
+      tSky.current,
+      tGnd.current,
+      tDen.current,
+      tAmb.current,
+      tHemi.current,
+      a
+    );
+  });
+
+  return (
+    <>
+      <color ref={bgRef} attach="background" args={[bg]} />
+      <fogExp2 ref={fogRef} attach="fog" args={[fog, fogDensity]} />
+      <ambientLight ref={ambRef} intensity={ambient} />
+      <hemisphereLight
+        ref={hemiRef}
+        color={hemiSky}
+        groundColor={hemiGround}
+        intensity={hemiIntensity}
+      />
+    </>
+  );
+}
+
 export default function World() {
   const gamePhase = useBoatStore((state) => state.gamePhase);
   const map = useBoatStore((state) => state.map);
@@ -1279,8 +1397,15 @@ export default function World() {
 
   return (
     <>
-      <color attach="background" args={[preset.bg]} />
-      <fogExp2 attach="fog" args={[preset.fog, fogDensity]} />
+      <SmoothAtmosphereRig
+        bg={preset.bg}
+        fog={preset.fog}
+        fogDensity={fogDensity}
+        ambient={preset.ambient}
+        hemiSky={preset.hemiSky}
+        hemiGround={preset.hemiGround}
+        hemiIntensity={preset.hemiIntensity}
+      />
 
       <AnimeSkyDome timeOfDay={timeOfDay} sunPos={preset.lightPos} />
       <GlidingBirds />
@@ -1311,12 +1436,6 @@ export default function World() {
         </Suspense>
       </EnvErrorBoundary>
 
-      <ambientLight intensity={preset.ambient} />
-      <hemisphereLight
-        color={preset.hemiSky}
-        groundColor={preset.hemiGround}
-        intensity={preset.hemiIntensity}
-      />
       <SunLightRig
         lightPos={preset.lightPos}
         intensity={preset.lightIntensity}

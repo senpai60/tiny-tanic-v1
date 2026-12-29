@@ -7,6 +7,8 @@ import {
   useAsphaltPBR,
   useSandPBR,
 } from "../hooks/usePBRTextures";
+import { getThrottleInput } from "../store/boatInput";
+import { carPhysics } from "../store/hubState";
 import { useBoatStore } from "../store/useBoatStore";
 import { useForestMapStore } from "../store/useForestMapStore";
 import { IS_MOBILE_GPU } from "../utils/device";
@@ -19,6 +21,15 @@ import {
 } from "./komorebiShader";
 import { getRawTerrainHeight, getTerrainHeight, sampleRoadSpline } from "./terrainUtils";
 import type { ForestMapData, RoadDef, RoadSurface } from "./terrainUtils";
+import {
+  WETNESS_UNIFORM,
+  WET_CAR_BRAKE_UNIFORM,
+  WET_CAR_FWD_UNIFORM,
+  WET_CAR_POS_UNIFORM,
+  WET_ROAD_GLSL_HELPERS,
+  WET_SUN_DIR_UNIFORM,
+  WET_TIME_UNIFORM,
+} from "./wetRoadShader";
 
 export const GUARDRAIL_MODEL_PATH = "/models/guardrail_coastal.glb";
 export const UTILITY_POLE_MODEL_PATH = "/models/utility_pole.glb";
@@ -205,6 +216,36 @@ interface EdgeSegment {
   len: number;
 }
 
+function lerpNightUniform(mat: THREE.MeshStandardMaterial | null, targetN: number, dt: number): void {
+  if (!mat || !mat.userData.isNightU) return;
+  mat.userData.isNightU.value += (targetN - mat.userData.isNightU.value) * (1 - Math.exp(-3.0 * dt));
+}
+
+function updateRoadPropMaterials(
+  lampMats: THREE.MeshStandardMaterial[],
+  metalMats: THREE.MeshStandardMaterial[],
+  delta: number
+): void {
+  const st = useBoatStore.getState();
+  const dt = Math.min(delta, 0.05);
+  const a = 1 - Math.exp(-4.0 * dt);
+  if (lampMats.length > 0) {
+    const tod = st.timeOfDay;
+    const wet = WETNESS_UNIFORM.value;
+    const target = tod === "night" ? 3.2 : tod === "sunset" ? 2.2 : 0.05 + wet * 0.9;
+    for (const m of lampMats) {
+      m.emissiveIntensity += (target - m.emissiveIntensity) * a;
+    }
+  }
+  if (metalMats.length > 0) {
+    const w = WETNESS_UNIFORM.value;
+    for (const m of metalMats) {
+      m.roughness = 0.58 - w * 0.34;
+      m.envMapIntensity = 0.45 + w * 0.95;
+    }
+  }
+}
+
 /**
  * Multi-part instanced GLB prop renderer tailored for roadside guardrails & utility poles.
  */
@@ -221,6 +262,8 @@ function InstancedRoadGLB({
 }) {
   const gltf = useGLTF(modelPath, true);
   const refs = useRef<(THREE.InstancedMesh | null)[]>([]);
+  const lampMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  const metalMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
 
   const parts = useMemo(() => {
     const root = gltf.scene;
@@ -236,19 +279,47 @@ function InstancedRoadGLB({
       g.applyMatrix4(obj.matrixWorld);
       g.computeBoundingSphere();
       const mat = m.clone();
+      const std = mat as THREE.MeshStandardMaterial;
+      if (std.isMeshStandardMaterial) {
+        const mn = std.name.toLowerCase();
+        if (mn.includes("lamp_glow") || mn.includes("bulb")) {
+          std.emissive.set("#ffb347");
+          std.toneMapped = false;
+        }
+      }
       out.push({ key: `${obj.uuid}-${idx++}`, geo: g, mat });
     });
     return out;
   }, [gltf.scene]);
 
   useEffect(() => {
+    const lamps: THREE.MeshStandardMaterial[] = [];
+    const metals: THREE.MeshStandardMaterial[] = [];
+    for (const p of parts) {
+      const std = p.mat as THREE.MeshStandardMaterial;
+      if (!std.isMeshStandardMaterial) continue;
+      const mn = std.name.toLowerCase();
+      if (mn.includes("lamp_glow") || mn.includes("bulb")) {
+        lamps.push(std);
+      } else if (modelPath.includes("guardrail")) {
+        metals.push(std);
+      }
+    }
+    lampMatsRef.current = lamps;
+    metalMatsRef.current = metals;
     return () => {
+      lampMatsRef.current = [];
+      metalMatsRef.current = [];
       for (const p of parts) {
         p.geo.dispose();
         p.mat.dispose();
       }
     };
-  }, [parts]);
+  }, [parts, modelPath]);
+
+  useFrame((_, delta) => {
+    updateRoadPropMaterials(lampMatsRef.current, metalMatsRef.current, delta);
+  });
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
@@ -377,6 +448,98 @@ function PowerLines({ poles }: { poles: Placement[] }) {
   );
 }
 
+function buildGhibliAsphaltMaterial(
+  map: THREE.Texture,
+  polygonOffsetFactor: number,
+  cacheKey: string
+): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({
+    color: "#c5ccd8",
+    map,
+    roughness: 0.85,
+    polygonOffset: true,
+    polygonOffsetFactor,
+    polygonOffsetUnits: polygonOffsetFactor,
+  });
+  const isNightU = { value: 0 };
+  m.userData.isNightU = isNightU;
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uIsNight = isNightU;
+    shader.uniforms.uKomTime = KOMOREBI_TIME_UNIFORM;
+    shader.uniforms.uWetness = WETNESS_UNIFORM;
+    shader.uniforms.uWetTime = WET_TIME_UNIFORM;
+    shader.uniforms.uCarPos = WET_CAR_POS_UNIFORM;
+    shader.uniforms.uCarFwd = WET_CAR_FWD_UNIFORM;
+    shader.uniforms.uCarBrake = WET_CAR_BRAKE_UNIFORM;
+    shader.uniforms.uSunDir = WET_SUN_DIR_UNIFORM;
+
+    shader.vertexShader =
+      `varying vec3 vRoadWorldPos;\n` +
+      shader.vertexShader.replace(
+        "#include <worldpos_vertex>",
+        `#include <worldpos_vertex>
+        vRoadWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
+    shader.fragmentShader =
+      `varying vec3 vRoadWorldPos;
+      uniform float uIsNight;
+      uniform float uKomTime;
+      uniform float uWetness;
+      uniform float uWetTime;
+      uniform vec3 uCarPos;
+      uniform vec3 uCarFwd;
+      uniform float uCarBrake;
+      uniform vec3 uSunDir;
+      ${KOMOREBI_GLSL_HELPERS}
+      ${WET_ROAD_GLSL_HELPERS}\n` +
+      shader.fragmentShader.replace(
+        "#include <lights_fragment_end>",
+        `#include <lights_fragment_end>
+        float rSunLum = dot(reflectedLight.directDiffuse, vec3(0.333));
+        float rShadow = 1.0 - smoothstep(0.05, 0.24, rSunLum);
+        vec3 coolSlate = vec3(0.024, 0.058, 0.112); // linear ~ #2b445e
+        float rDayW = (1.0 - uIsNight) * rShadow;
+        reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, coolSlate * 2.2, rDayW * 0.72);
+
+        // Animated Komorebi dappled leaf shadows across town streets (HIGH & LITE modes!)
+        float townFade = 1.0 - smoothstep(155.0, 225.0, length(vRoadWorldPos.xz - vec2(${TOWN_KOMOREBI_CENTER_X.toFixed(1)}, ${TOWN_KOMOREBI_CENTER_Z.toFixed(1)})));
+        float komLit = computeKomorebiLight(vRoadWorldPos.xz, uKomTime);
+        vec3 komShade = vec3(0.034, 0.074, 0.148);
+        vec3 komSun   = vec3(0.880, 0.790, 0.576);
+        float kMask = townFade * (1.0 - uIsNight) * (1.0 - rShadow * 0.65) * (1.0 - uWetness * 0.48);
+        vec3 komMod = mix(komShade * 1.92, komSun * 1.32, komLit);
+        reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, reflectedLight.directDiffuse * komMod, kMask * 0.86);
+        reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, komShade * 1.55, kMask * (1.0 - komLit) * 0.70);
+
+        // Wet Asphalt darkening + multi-octave puddle mask + vivid amber/crimson evening reflections!
+        if (uWetness > 0.01) {
+          float pNoise = wetFbm(vRoadWorldPos.xz * 0.095 + vec2(2.4, -5.1));
+          float pDetail = wetNoise(vRoadWorldPos.xz * 0.28 + vec2(-1.7, 3.6));
+          float puddleMask = smoothstep(0.38, 0.60, pNoise * 0.74 + pDetail * 0.26) * uWetness;
+
+          vec3 wetDark = vec3(0.026, 0.036, 0.054);
+          float dampMix = uWetness * (0.48 + puddleMask * 0.34);
+          reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, wetDark * 1.9, dampMix * 0.68);
+          reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, wetDark * 1.4, dampMix * 0.55);
+
+          vec3 vDirW = normalize(cameraPosition - vRoadWorldPos);
+          float fresnel = pow(1.0 - clamp(vDirW.y, 0.0, 1.0), 2.2) * 0.62 + 0.38;
+          vec3 reflCol = computeAnimeWetReflection(
+            vRoadWorldPos, vDirW, uSunDir,
+            uCarPos, uCarFwd, uCarBrake,
+            uIsNight, uWetTime, puddleMask
+          );
+          float eveningBoost = 1.0 + uIsNight * 0.32;
+          float reflAmt = clamp((puddleMask * fresnel * 0.92 + uWetness * 0.18 * fresnel) * eveningBoost, 0.0, 0.90);
+          reflectedLight.directSpecular = mix(reflectedLight.directSpecular, reflCol, reflAmt);
+          reflectedLight.directDiffuse *= (1.0 - reflAmt * 0.32);
+        }`
+      );
+  };
+  m.customProgramCacheKey = () => cacheKey;
+  return m;
+}
+
 function RoadMesh({
   road,
   asphaltOverlay,
@@ -414,56 +577,17 @@ function RoadMesh({
   const overlayTex = surface === "asphalt_yellow" ? asphaltOverlay : tarmacOverlay;
 
   const roadMat = useMemo(() => {
-    const m = new THREE.MeshStandardMaterial({
-      color: isGravel ? "#e6d2b5" : "#c5ccd8",
-      map: isGravel ? sandPBR.map : asphaltPBR.map,
-      roughness: isGravel ? 0.92 : 0.85,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    if (!isGravel) {
-      // Cool slate-blue Ghibli shadows + 60 FPS animated Komorebi dappled leaf shadows inside town!
-      const isNightU = { value: 0 };
-      m.userData.isNightU = isNightU;
-      m.onBeforeCompile = (shader) => {
-        shader.uniforms.uIsNight = isNightU;
-        shader.uniforms.uKomTime = KOMOREBI_TIME_UNIFORM;
-        shader.vertexShader =
-          `varying vec3 vRoadWorldPos;\n` +
-          shader.vertexShader.replace(
-            "#include <worldpos_vertex>",
-            `#include <worldpos_vertex>
-            vRoadWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
-          );
-        shader.fragmentShader =
-          `varying vec3 vRoadWorldPos;
-          uniform float uIsNight;
-          uniform float uKomTime;
-          ${KOMOREBI_GLSL_HELPERS}\n` +
-          shader.fragmentShader.replace(
-            "#include <lights_fragment_end>",
-            `#include <lights_fragment_end>
-            float rSunLum = dot(reflectedLight.directDiffuse, vec3(0.333));
-            float rShadow = 1.0 - smoothstep(0.05, 0.24, rSunLum);
-            vec3 coolSlate = vec3(0.024, 0.058, 0.112); // linear ~ #2b445e
-            float rDayW = (1.0 - uIsNight) * rShadow;
-            reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, coolSlate * 2.2, rDayW * 0.72);
-
-            // Animated Komorebi dappled leaf shadows across town streets (HIGH & LITE modes, real shadows layered cleanly on top!)
-            float townFade = 1.0 - smoothstep(155.0, 225.0, length(vRoadWorldPos.xz - vec2(${TOWN_KOMOREBI_CENTER_X.toFixed(1)}, ${TOWN_KOMOREBI_CENTER_Z.toFixed(1)})));
-            float komLit = computeKomorebiLight(vRoadWorldPos.xz, uKomTime);
-            vec3 komShade = vec3(0.034, 0.074, 0.148); // linear ~ #344d6b cool slate-blue leaf shadow
-            vec3 komSun   = vec3(0.880, 0.790, 0.576); // linear ~ #f2e6c8 warm cream-gold sunlit pool
-            float kMask = townFade * (1.0 - uIsNight) * (1.0 - rShadow * 0.65);
-            vec3 komMod = mix(komShade * 1.92, komSun * 1.32, komLit);
-            reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, reflectedLight.directDiffuse * komMod, kMask * 0.86);
-            reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, komShade * 1.55, kMask * (1.0 - komLit) * 0.70);`
-          );
-      };
-      m.customProgramCacheKey = () => "ghibli-road-komorebi-v3";
+    if (isGravel) {
+      return new THREE.MeshStandardMaterial({
+        color: "#e6d2b5",
+        map: sandPBR.map,
+        roughness: 0.92,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
     }
-    return m;
+    return buildGhibliAsphaltMaterial(asphaltPBR.map, -2, "ghibli-road-komorebi-wet-v5");
   }, [isGravel, sandPBR.map, asphaltPBR.map]);
 
   useEffect(() => {
@@ -487,7 +611,8 @@ function RoadMesh({
     m.roughness += (targetR - m.roughness) * alpha;
     m.envMapIntensity += (targetEnv - m.envMapIntensity) * alpha;
     if (m.userData.isNightU) {
-      m.userData.isNightU.value = st.timeOfDay === "night" ? 1.0 : 0.0;
+      const targetN = st.timeOfDay === "night" ? 1.0 : st.timeOfDay === "sunset" ? 0.52 : 0.0;
+      m.userData.isNightU.value += (targetN - m.userData.isNightU.value) * (1 - Math.exp(-3.0 * Math.min(delta, 0.05)));
     }
   });
 
@@ -532,9 +657,43 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
   const mapData = useForestMapStore((s) => s.mapData);
   const terrainVersion = useForestMapStore((s) => s.terrainVersion);
   const asphaltPadPBR = useAsphaltPBR(2, 2);
+  const junctionMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const junctionMat = useMemo(
+    () => buildGhibliAsphaltMaterial(asphaltPadPBR.map, -3, "ghibli-road-komorebi-wet-junc-v5"),
+    [asphaltPadPBR.map]
+  );
+  useEffect(() => {
+    junctionMatRef.current = junctionMat;
+    return () => {
+      junctionMatRef.current = null;
+      junctionMat.dispose();
+    };
+  }, [junctionMat]);
   const asphaltOverlay = useMemo(() => createLaneOverlayTexture("asphalt_yellow"), []);
   const tarmacOverlay = useMemo(() => createLaneOverlayTexture("alpine_tarmac"), []);
   const chevronMap = useMemo(() => createChevronSignTexture(), []);
+
+  // Smoothly animate global DRY <-> WET uniforms (zero frame hitch!)
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const st = useBoatStore.getState();
+    const targetWet = st.isRaining ? 1.0 : 0.0;
+    WETNESS_UNIFORM.value += (targetWet - WETNESS_UNIFORM.value) * (1 - Math.exp(-2.8 * dt));
+    WET_TIME_UNIFORM.value = state.clock.elapsedTime;
+    WET_CAR_POS_UNIFORM.value.set(carPhysics.x, carPhysics.y, carPhysics.z);
+    WET_CAR_FWD_UNIFORM.value.set(-Math.sin(carPhysics.rotY), 0, -Math.cos(carPhysics.rotY));
+    const braking = getThrottleInput() < -0.1 && carPhysics.speed > 0.4;
+    WET_CAR_BRAKE_UNIFORM.value += ((braking ? 1.0 : 0.0) - WET_CAR_BRAKE_UNIFORM.value) * (1 - Math.exp(-8 * dt));
+    if (st.timeOfDay === "sunset") {
+      WET_SUN_DIR_UNIFORM.value.set(64, 34, -88).normalize();
+    } else if (st.timeOfDay === "night") {
+      WET_SUN_DIR_UNIFORM.value.set(-28, 40, -90).normalize();
+    } else {
+      WET_SUN_DIR_UNIFORM.value.set(-68, 48, 34).normalize();
+    }
+    const targetN = st.timeOfDay === "night" ? 1.0 : st.timeOfDay === "sunset" ? 0.52 : 0.0;
+    lerpNightUniform(junctionMatRef.current, targetN, dt);
+  });
 
   useEffect(() => {
     return () => {
@@ -736,19 +895,12 @@ export default function RoadSystem({ roads }: { roads: RoadDef[] }) {
       {junctions.map((jc, i) => (
         <mesh
           key={`junc-${i}`}
-          position={[jc.x, jc.y, jc.z]}
+          position={[jc.x, jc.y - 0.012, jc.z]}
           rotation={[-Math.PI / 2, 0, 0]}
+          material={junctionMat}
           receiveShadow
         >
-          <circleGeometry args={[jc.r, 20]} />
-          <meshStandardMaterial
-            color="#a6adb8"
-            map={asphaltPadPBR.map}
-            roughness={0.85}
-            polygonOffset
-            polygonOffsetFactor={-3}
-            polygonOffsetUnits={-3}
-          />
+          <circleGeometry args={[jc.r, 24]} />
         </mesh>
       ))}
 

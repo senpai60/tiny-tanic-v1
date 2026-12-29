@@ -10,7 +10,8 @@ import { carPhysics, hubPlayerState } from "./hubState";
 import { remoteBoatRef } from "./multiplayerState";
 import { useBoatStore } from "./useBoatStore";
 import { useForestMapStore } from "./useForestMapStore";
-import { getTerrainHeight } from "../world/terrainUtils";
+import { resolveObstaclePush } from "../world/obstacleColliders";
+import { getSurfaceHeight } from "../world/terrainUtils";
 
 let launchConfirmedOnce = false;
 
@@ -35,16 +36,31 @@ export function executeHubInteract(): void {
   } else if (prompt === "ENTER_CAR_PASSENGER") {
     requestCarEnter("passenger");
   } else if (prompt === "EXIT_CAR") {
+    const mapData = useForestMapStore.getState().mapData;
     const sideOffset = store.hubMode === "CAR_DRIVER" ? -2.2 : 2.2;
-    const exitX = carPhysics.x + Math.cos(carPhysics.rotY) * sideOffset;
-    const exitZ = carPhysics.z - Math.sin(carPhysics.rotY) * sideOffset;
+    let exitX = carPhysics.x + Math.cos(carPhysics.rotY) * sideOffset;
+    let exitZ = carPhysics.z - Math.sin(carPhysics.rotY) * sideOffset;
+    // Push cleanly outside any town trunk or JP wall so player never exits trapped inside geometry
+    const exitCol = { x: exitX, z: exitZ, hit: false, nx: 0, nz: 0 };
+    resolveObstaclePush(exitX, exitZ, 0.58, exitCol);
+    if (exitCol.hit) {
+      // Fallback to opposite door if preferred side was blocked
+      const altX = carPhysics.x - Math.cos(carPhysics.rotY) * sideOffset;
+      const altZ = carPhysics.z + Math.sin(carPhysics.rotY) * sideOffset;
+      const altCol = { x: altX, z: altZ, hit: false, nx: 0, nz: 0 };
+      resolveObstaclePush(altX, altZ, 0.58, altCol);
+      if (!altCol.hit) {
+        exitX = altX;
+        exitZ = altZ;
+      } else {
+        exitX = exitCol.x;
+        exitZ = exitCol.z;
+      }
+    }
     hubPlayerState.x = exitX;
     hubPlayerState.z = exitZ;
-    hubPlayerState.y = getTerrainHeight(
-      exitX,
-      exitZ,
-      useForestMapStore.getState().mapData
-    );
+    // Use getSurfaceHeight so exiting on a wooden bridge or road ribbon stays flush on walkable ground!
+    hubPlayerState.y = getSurfaceHeight(exitX, exitZ, mapData);
     hubPlayerState.rotY = carPhysics.rotY;
     hubPlayerState.camYaw = carPhysics.rotY;
     requestCarExit();
