@@ -29,6 +29,7 @@ import { chatBubblesRef } from "../../../store/multiplayerState";
 import { useBoatStore } from "../../../store/useBoatStore";
 import { useMultiplayerStore } from "../../../store/useMultiplayerStore";
 import { damp, dampAngle } from "../../../utils/math";
+import PlayerModelGLB from "./PlayerModelGLB";
 
 const WALK_SPEED = 2.6;
 const PLAYER_R = 0.22;
@@ -99,6 +100,7 @@ export interface StylizedCharacterMeshProps {
   rightLegRef: RefObject<THREE.Group | null>;
   leftArmRef: RefObject<THREE.Group | null>;
   rightArmRef: RefObject<THREE.Group | null>;
+  animModeRef?: RefObject<"idle" | "walk" | "run" | "drive" | "sit">;
   holdingCoffee?: boolean;
 }
 
@@ -113,122 +115,39 @@ export function StylizedCharacterMesh({
   rightLegRef,
   leftArmRef,
   rightArmRef,
+  animModeRef,
   holdingCoffee = false,
 }: StylizedCharacterMeshProps) {
-  return (
-    <group ref={bodyRef}>
-      {/* Left leg */}
-      <group ref={leftLegRef} position={[-0.1, 0.44, 0]}>
-        <mesh position={[0, -0.19, 0]}>
-          <cylinderGeometry args={[0.068, 0.058, 0.36, 10]} />
-          <meshStandardMaterial color="#334155" roughness={0.85} />
-        </mesh>
-        <mesh position={[0, -0.39, -0.04]}>
-          <boxGeometry args={[0.11, 0.08, 0.18]} />
-          <meshStandardMaterial color="#4a3222" roughness={0.85} />
-        </mesh>
-      </group>
-
-      {/* Right leg */}
-      <group ref={rightLegRef} position={[0.1, 0.44, 0]}>
-        <mesh position={[0, -0.19, 0]}>
-          <cylinderGeometry args={[0.068, 0.058, 0.36, 10]} />
-          <meshStandardMaterial color="#334155" roughness={0.85} />
-        </mesh>
-        <mesh position={[0, -0.39, -0.04]}>
-          <boxGeometry args={[0.11, 0.08, 0.18]} />
-          <meshStandardMaterial color="#4a3222" roughness={0.85} />
-        </mesh>
-      </group>
-
-      {/* Cozy capsule torso */}
+  const fallbackCapsule = (
+    <group>
       <mesh position={[0, 0.72, 0]}>
         <capsuleGeometry args={[0.2, 0.32, 6, 14]} />
         <meshStandardMaterial color={color} roughness={0.85} />
       </mesh>
-
-      {/* Cute anime explorer backpack prop */}
-      <group position={[0, 0.76, 0.2]}>
-        <mesh>
-          <boxGeometry args={[0.26, 0.3, 0.14]} />
-          <meshStandardMaterial color="#f5d0a9" roughness={0.85} />
-        </mesh>
-        <mesh position={[0, 0.08, 0.075]}>
-          <boxGeometry args={[0.22, 0.08, 0.03]} />
-          <meshStandardMaterial color="#e76f51" roughness={0.8} />
-        </mesh>
-      </group>
-
-      {/* Warm scarf collar accent */}
-      <mesh position={[0, 0.99, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.145, 0.042, 8, 16]} />
-        <meshStandardMaterial color="#e76f51" roughness={0.9} />
+      <mesh position={[0, 1.24, 0]}>
+        <sphereGeometry args={[0.22, 14, 12]} />
+        <meshStandardMaterial color="#f5cba7" roughness={0.8} />
       </mesh>
+    </group>
+  );
 
-      {/* Left arm */}
-      <group ref={leftArmRef} position={[-0.25, 0.9, 0]}>
-        <mesh position={[0, -0.17, 0]}>
-          <capsuleGeometry args={[0.06, 0.24, 4, 8]} />
-          <meshStandardMaterial color={color} roughness={0.85} />
-        </mesh>
-        <mesh position={[0, -0.33, 0]}>
-          <sphereGeometry args={[0.058, 10, 10]} />
-          <meshStandardMaterial color="#f5cba7" roughness={0.8} />
-        </mesh>
-      </group>
-
-      {/* Right arm */}
-      <group ref={rightArmRef} position={[0.25, 0.9, 0]}>
-        <mesh position={[0, -0.17, 0]}>
-          <capsuleGeometry args={[0.06, 0.24, 4, 8]} />
-          <meshStandardMaterial color={color} roughness={0.85} />
-        </mesh>
-        <mesh position={[0, -0.33, 0]}>
-          <sphereGeometry args={[0.058, 10, 10]} />
-          <meshStandardMaterial color="#f5cba7" roughness={0.8} />
-        </mesh>
-        {holdingCoffee && (
-          <group position={[0, -0.31, -0.09]}>
-            {/* Cozy takeaway coffee cup with cardboard sleeve & white lid */}
-            <mesh>
-              <cylinderGeometry args={[0.052, 0.04, 0.14, 10]} />
-              <meshStandardMaterial color="#fef3c7" roughness={0.7} />
-            </mesh>
-            <mesh position={[0, -0.01, 0]}>
-              <cylinderGeometry args={[0.051, 0.045, 0.06, 10]} />
-              <meshStandardMaterial color="#92400e" roughness={0.9} />
-            </mesh>
-            <mesh position={[0, 0.075, 0]}>
-              <cylinderGeometry args={[0.056, 0.056, 0.025, 10]} />
-              <meshStandardMaterial color="#ffffff" roughness={0.4} />
-            </mesh>
-          </group>
-        )}
-      </group>
-
-      {/* Sphere head */}
-      <group position={[0, 1.24, 0]}>
-        <mesh>
-          <sphereGeometry args={[0.22, 16, 14]} />
-          <meshStandardMaterial color="#f5cba7" roughness={0.8} />
-        </mesh>
-        <mesh position={[-0.075, 0.02, -0.195]}>
-          <sphereGeometry args={[0.026, 8, 8]} />
-          <meshStandardMaterial color="#1e293b" roughness={0.3} />
-        </mesh>
-        <mesh position={[0.075, 0.02, -0.195]}>
-          <sphereGeometry args={[0.026, 8, 8]} />
-          <meshStandardMaterial color="#1e293b" roughness={0.3} />
-        </mesh>
-        <mesh position={[0, 0.07, 0.015]} rotation={[-0.12, 0, 0]}>
-          <sphereGeometry args={[0.225, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.54]} />
-          <meshStandardMaterial color={color} roughness={0.95} />
-        </mesh>
-        <mesh position={[0, 0.06, 0.01]} rotation={[Math.PI / 2 - 0.12, 0, 0]}>
-          <torusGeometry args={[0.215, 0.032, 8, 18]} />
-          <meshStandardMaterial color="#1e293b" roughness={0.95} />
-        </mesh>
-      </group>
+  return (
+    <group ref={bodyRef}>
+      {/* Hidden lightweight driver groups keep existing Character / HubPlayer / RemotePlayers animations working identically */}
+      <group ref={leftLegRef} visible={false} />
+      <group ref={rightLegRef} visible={false} />
+      <group ref={leftArmRef} visible={false} />
+      <group ref={rightArmRef} visible={false} />
+      <PlayerModelGLB
+        fallback={fallbackCapsule}
+        bodyRef={bodyRef}
+        leftLegRef={leftLegRef}
+        rightLegRef={rightLegRef}
+        leftArmRef={leftArmRef}
+        rightArmRef={rightArmRef}
+        animModeRef={animModeRef}
+        holdingCoffee={holdingCoffee}
+      />
     </group>
   );
 }
@@ -245,6 +164,7 @@ export default function Character() {
   const rightLegRef = useRef<THREE.Group>(null);
   const leftArmRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
+  const animModeRef = useRef<"idle" | "walk" | "run" | "drive" | "sit">("idle");
   const bubbleRef = useRef<HTMLDivElement>(null);
   const emoteRef = useRef<HTMLDivElement>(null);
   const walkPhaseRef = useRef(0);
@@ -483,6 +403,13 @@ export default function Character() {
     }
 
     const t = state.clock.elapsedTime;
+    animModeRef.current = isDriving
+      ? "drive"
+      : isChilling
+      ? "sit"
+      : playerState.isMoving
+      ? "walk"
+      : "idle";
     if (playerState.isMoving) {
       walkPhaseRef.current += dt * 11;
     }
@@ -492,10 +419,12 @@ export default function Character() {
       : Math.sin(t * 2.2) * 0.015;
 
     if (bodyRef.current) {
-      bodyRef.current.position.y = bounce;
-      bodyRef.current.rotation.x = playerState.isMoving ? 0.08 : isChilling ? -0.1 : 0;
-      bodyRef.current.rotation.z = isDriving ? boatPhysics.rudderAngle * 0.14 : 0;
+      // Mixamo clips supply their own natural root bob & spine lean — avoid double bounce!
+      bodyRef.current.position.y = 0;
+      bodyRef.current.rotation.x = 0;
+      bodyRef.current.rotation.z = isDriving ? boatPhysics.rudderAngle * 0.1 : 0;
     }
+    void bounce;
     if (leftLegRef.current && rightLegRef.current) {
       const targetLeg = isChilling ? Math.PI / 2.2 : swing;
       const targetLegR = isChilling ? Math.PI / 2.2 : -swing;
@@ -519,6 +448,7 @@ export default function Character() {
         rightLegRef={rightLegRef}
         leftArmRef={leftArmRef}
         rightArmRef={rightArmRef}
+        animModeRef={animModeRef}
       />
       <Html
         position={[0, 1.92, 0]}

@@ -10,11 +10,13 @@ import { useBoatStore } from "../../../store/useBoatStore";
 import { useForestMapStore } from "../../../store/useForestMapStore";
 import { IS_MOBILE_GPU } from "../../../utils/device";
 import { AnimeWaterOcean } from "../../../world/AnimeWater";
+import CoastalSlopeTown from "../../../world/CoastalSlopeTown";
 import DynamicGhibliGrass from "../../../world/DynamicGhibliGrass";
 import ForestTerrain from "../../../world/ForestTerrain";
 import RoadSystem from "../../../world/RoadSystem";
 import TownCorridor from "../../../world/TownCorridor";
 import TownProps from "../../../world/TownProps";
+import WindTurbines from "./WindTurbines";
 import { getRoadEdgeClearance, getTerrainHeight, getTerrainNormal } from "../../../world/terrainUtils";
 import GhibliLODForest from "../GhibliLODForest";
 import InstancedGLBForest, {
@@ -123,7 +125,16 @@ export default function ForestHub() {
     const MIN_ROAD_CLEARANCE = 2.2; // Keep carved road shoulder corridor clear
     const tmpN = new THREE.Vector3();
 
+    const isInUmihamaCorridor = (x: number, z: number) => {
+      // Main downhill coastal town road + tightly-packed house rows
+      if (x >= 262 && x <= 458 && z >= -42 && z <= 6) return true;
+      // Short ridge approach connecting SE turbine hill (245, 95) -> slope top (272, -14)
+      if (x >= 235 && x <= 284 && z >= -22 && z <= 102) return true;
+      return false;
+    };
+
     const canPlaceTree = (x: number, z: number) => {
+      if (isInUmihamaCorridor(x, z)) return false;
       if (getRoadEdgeClearance(x, z, mapData) < MIN_ROAD_CLEARANCE) return false;
       return getTerrainNormal(x, z, mapData, tmpN).y >= MIN_TREE_NY;
     };
@@ -164,6 +175,7 @@ export default function ForestHub() {
     const rocks = rocksSrc
       .slice(0, rockCap)
       .filter((r) => {
+        if (isInUmihamaCorridor(r.x, r.z)) return false;
         if (getRoadEdgeClearance(r.x, r.z, mapData) < MIN_ROAD_CLEARANCE) return false;
         return getTerrainNormal(r.x, r.z, mapData, tmpN).y >= MIN_ROCK_NY;
       })
@@ -175,7 +187,10 @@ export default function ForestHub() {
         rotY: r.rotY,
       }));
 
-    const bushes = bushesSrc.slice(0, bushCap).map((b, i) => ({
+    const bushes = bushesSrc
+      .slice(0, bushCap)
+      .filter((b) => !isInUmihamaCorridor(b.x, b.z))
+      .map((b, i) => ({
       x: b.x,
       y: getTerrainHeight(b.x, b.z, mapData) - 0.1,
       z: b.z,
@@ -380,6 +395,12 @@ export default function ForestHub() {
           </group>
         );
       })}
+
+      {/* Towering anime wind turbines along the highest ridge lines */}
+      <WindTurbines />
+
+      {/* Kamakura/Ghibli coastal slope town descending from the SE turbine ridge toward the ocean */}
+      <CoastalSlopeTown />
 
       {/* Developer-Only 3D World Editor camera + gizmos */}
       {editorActive && (

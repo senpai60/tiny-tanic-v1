@@ -21,6 +21,7 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
   const rightLegRef = useRef<THREE.Group>(null);
   const leftArmRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
+  const animModeRef = useRef<"idle" | "walk" | "run" | "drive" | "sit">("idle");
   const bubbleRef = useRef<HTMLDivElement>(null);
 
   const curRef = useRef({
@@ -60,6 +61,13 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
       rootRef.current.rotation.y = cur.yaw;
     }
 
+    animModeRef.current = isRemoteDriving
+      ? "drive"
+      : isRemoteChilling
+      ? "sit"
+      : moving
+      ? "walk"
+      : "idle";
     if (moving) cur.walkPhase += dt * 11;
     const swing = moving ? Math.sin(cur.walkPhase) * 0.55 : 0;
     const bounce = moving
@@ -67,9 +75,10 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
       : Math.sin(state.clock.elapsedTime * 2.2) * 0.015;
 
     if (bodyRef.current) {
-      bodyRef.current.position.y = bounce;
-      bodyRef.current.rotation.x = moving ? 0.08 : isRemoteChilling ? -0.1 : 0;
+      bodyRef.current.position.y = 0;
+      bodyRef.current.rotation.x = 0;
     }
+    void bounce;
     if (leftLegRef.current && rightLegRef.current) {
       const targetLeg = isRemoteChilling ? Math.PI / 2.2 : swing;
       const targetLegR = isRemoteChilling ? Math.PI / 2.2 : -swing;
@@ -111,6 +120,7 @@ function RemoteCharacter({ player }: { player: PlayerSnapshot }) {
         rightLegRef={rightLegRef}
         leftArmRef={leftArmRef}
         rightArmRef={rightArmRef}
+        animModeRef={animModeRef}
       />
 
       {/* Floating name tag + temporary 5s chat speech bubble */}

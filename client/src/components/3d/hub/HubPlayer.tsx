@@ -25,7 +25,8 @@ import { useMultiplayerStore } from "../../../store/useMultiplayerStore";
 import { damp, dampAngle } from "../../../utils/math";
 import { StylizedCharacterMesh } from "../parts/Character";
 
-const WALK_SPEED = 5.4;
+const WALK_SPEED = 4.6;
+const RUN_SPEED = 7.4;
 const CAR_INTERACT_RADIUS = 3.8;
 const MOVE_SEND_MS = 50;
 
@@ -38,6 +39,7 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
   const rightLegRef = useRef<THREE.Group>(null);
   const leftArmRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
+  const animModeRef = useRef<"idle" | "walk" | "run" | "drive" | "sit">("idle");
   const bubbleRef = useRef<HTMLDivElement>(null);
   const curRef = useRef({ x: player.localX, y: player.localY ?? 0, z: player.localZ, yaw: player.rotY, phase: 0 });
 
@@ -53,13 +55,16 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
     if (seated) return;
 
     let moving = false;
+    let speed = 0;
     let groundY: number;
     const mapData = useForestMapStore.getState().mapData;
     if (target) {
       const a = 1 - Math.exp(-12 * dt);
       const nx = THREE.MathUtils.lerp(curRef.current.x, target.localX, a);
       const nz = THREE.MathUtils.lerp(curRef.current.z, target.localZ, a);
-      moving = Math.hypot(nx - curRef.current.x, nz - curRef.current.z) > 0.005;
+      const stepDist = Math.hypot(nx - curRef.current.x, nz - curRef.current.z);
+      speed = dt > 1e-4 ? stepDist / dt : 0;
+      moving = stepDist > 0.005;
       curRef.current.x = nx;
       curRef.current.z = nz;
       curRef.current.yaw = dampAngle(curRef.current.yaw, target.rotY, 12, dt);
@@ -79,12 +84,11 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
       rootRef.current.rotation.y = curRef.current.yaw;
     }
 
+    animModeRef.current = moving ? (speed > 5.8 ? "run" : "walk") : "idle";
     if (moving) curRef.current.phase += dt * 11;
     const swing = moving ? Math.sin(curRef.current.phase) * 0.55 : 0;
-    const bounce = moving
-      ? Math.abs(Math.sin(curRef.current.phase)) * 0.05
-      : Math.sin(state.clock.elapsedTime * 2.2) * 0.015;
-    if (bodyRef.current) bodyRef.current.position.y = bounce;
+    if (bodyRef.current) bodyRef.current.position.y = 0;
+    void state;
     if (leftLegRef.current && rightLegRef.current) {
       leftLegRef.current.rotation.x = damp(leftLegRef.current.rotation.x, swing, 12, dt);
       rightLegRef.current.rotation.x = damp(rightLegRef.current.rotation.x, -swing, 12, dt);
@@ -114,6 +118,7 @@ function RemoteHubAvatar({ player }: { player: PlayerSnapshot }) {
         rightLegRef={rightLegRef}
         leftArmRef={leftArmRef}
         rightArmRef={rightArmRef}
+        animModeRef={animModeRef}
         holdingCoffee={coffeePickedUp}
       />
       {!photoMode && (
@@ -172,6 +177,8 @@ export default function HubPlayer() {
   const rightLegRef = useRef<THREE.Group>(null);
   const leftArmRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
+  const animModeRef = useRef<"idle" | "walk" | "run" | "drive" | "sit">("idle");
+  const sprintRef = useRef(false);
   const walkPhaseRef = useRef(0);
   const lastEmitRef = useRef(0);
   const camTurnKeysRef = useRef({ left: false, right: false });
@@ -247,6 +254,11 @@ export default function HubPlayer() {
         return;
       }
 
+      if (e.code === "ShiftLeft" || e.code === "ShiftRight" || e.key === "Shift") {
+        sprintRef.current = true;
+        return;
+      }
+
       if (e.code === "KeyQ" || e.key === "q" || e.key === "Q") {
         camTurnKeysRef.current.left = true;
         return;
@@ -263,6 +275,10 @@ export default function HubPlayer() {
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "ShiftLeft" || e.code === "ShiftRight" || e.key === "Shift") {
+        sprintRef.current = false;
+        return;
+      }
       if (e.code === "KeyQ" || e.key === "q" || e.key === "Q") {
         camTurnKeysRef.current.left = false;
         return;
@@ -280,6 +296,7 @@ export default function HubPlayer() {
       resetBoatInput();
       camTurnKeysRef.current.left = false;
       camTurnKeysRef.current.right = false;
+      sprintRef.current = false;
     };
 
     window.addEventListener("keydown", handleKeyDown, true);
@@ -344,11 +361,13 @@ export default function HubPlayer() {
       let moveX = fwdX * inputForward + rightX * inputRight;
       let moveZ = fwdZ * inputForward + rightZ * inputRight;
       const mag = Math.hypot(moveX, moveZ);
+      const isRunning = mag > 0 && sprintRef.current;
+      const moveSpeed = isRunning ? RUN_SPEED : WALK_SPEED;
       if (mag > 0) {
         moveX /= mag;
         moveZ /= mag;
-        const candX = hubPlayerState.x + moveX * WALK_SPEED * dt;
-        const candZ = hubPlayerState.z + moveZ * WALK_SPEED * dt;
+        const candX = hubPlayerState.x + moveX * moveSpeed * dt;
+        const candZ = hubPlayerState.z + moveZ * moveSpeed * dt;
         const slopeN = getTerrainNormal(candX, candZ, mapData);
         const curH = getSurfaceHeight(hubPlayerState.x, hubPlayerState.z, mapData);
         const nextH = getSurfaceHeight(candX, candZ, mapData);
@@ -365,8 +384,8 @@ export default function HubPlayer() {
               moveZ -= nz * dot;
             }
           }
-          hubPlayerState.x += moveX * WALK_SPEED * 0.55 * dt;
-          hubPlayerState.z += moveZ * WALK_SPEED * 0.55 * dt;
+          hubPlayerState.x += moveX * moveSpeed * 0.55 * dt;
+          hubPlayerState.z += moveZ * moveSpeed * 0.55 * dt;
         } else {
           hubPlayerState.x = candX;
           hubPlayerState.z = candZ;
@@ -439,15 +458,18 @@ export default function HubPlayer() {
         rootRef.current.rotation.y = hubPlayerState.rotY;
       }
 
+      animModeRef.current = hubPlayerState.isMoving
+        ? isRunning
+          ? "run"
+          : "walk"
+        : "idle";
       if (hubPlayerState.isMoving) walkPhaseRef.current += dt * 11;
       const swing = hubPlayerState.isMoving
         ? Math.sin(walkPhaseRef.current) * 0.55
         : 0;
-      const bounce = hubPlayerState.isMoving
-        ? Math.abs(Math.sin(walkPhaseRef.current)) * 0.05
-        : Math.sin(state.clock.elapsedTime * 2.2) * 0.015;
 
-      if (bodyRef.current) bodyRef.current.position.y = bounce;
+      if (bodyRef.current) bodyRef.current.position.y = 0;
+      void state;
       if (leftLegRef.current && rightLegRef.current) {
         leftLegRef.current.rotation.x = damp(leftLegRef.current.rotation.x, swing, 12, dt);
         rightLegRef.current.rotation.x = damp(rightLegRef.current.rotation.x, -swing, 12, dt);
@@ -539,6 +561,7 @@ export default function HubPlayer() {
           rightLegRef={rightLegRef}
           leftArmRef={leftArmRef}
           rightArmRef={rightArmRef}
+          animModeRef={animModeRef}
           holdingCoffee={coffeePickedUp}
         />
       </group>
