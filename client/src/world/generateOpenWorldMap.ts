@@ -26,16 +26,20 @@ function hash2(ix: number, iz: number): number {
 }
 
 // Exact organic eastern coastline control points [z, coastX] from the 16:9 blueprint map!
+// Pulled tightly along coastal-road near Umihama Slope (Z = -50..+160) so sparkling ocean water
+// sits RIGHT behind the seaside promenade & railing (zero empty green strip blocking the view!).
 const COAST_CURVE = new THREE.CatmullRomCurve3(
   [
     new THREE.Vector3(430, 0, -500),
     new THREE.Vector3(450, 0, -350),
     new THREE.Vector3(510, 0, -250),
     new THREE.Vector3(525, 0, -150), // Harbor Cove
-    new THREE.Vector3(495, 0, -50),  // Wisteria River mouth
-    new THREE.Vector3(545, 0, 50),   // Sandy cove
-    new THREE.Vector3(640, 0, 200),  // Eastern rocky headland cape
-    new THREE.Vector3(545, 0, 350),  // Southern sandy bay
+    new THREE.Vector3(468, 0, -55),  // Wisteria River mouth meeting seawall
+    new THREE.Vector3(459, 0, -14),  // RIGHT behind Umihama Slope T-junction!
+    new THREE.Vector3(454, 0, 20),   // Oceanfront cliffside promenade
+    new THREE.Vector3(519, 0, 140),  // Hugs coastal-road east side
+    new THREE.Vector3(557, 0, 220),  // Eastern headland cape right beside road
+    new THREE.Vector3(490, 0, 350),  // Southern sandy bay
     new THREE.Vector3(430, 0, 500),
   ],
   false,
@@ -325,9 +329,11 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
         [425, 11, -270],
         [465, 2.5, -210], // Boat Yard
         [465, 3.6, -95],  // Wisteria Bridge & Launch Dock
+        [450, 9.5, -14],  // Exact T-Junction: foot of Umihama Slope!
         [445, 10.5, 20],
         [510, 14.0, 140],
         [545, 18.0, 220],
+        [522, 17.0, 250], // Exact junction with picnic-trail!
         [465, 15.0, 330],
         [355, 12.5, 430],
         [335, 12.0, 500],
@@ -339,10 +345,44 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
       chevrons: true,
     },
 
-    // Road 6 — Dirt Forest Trails (gravel, width 7.5)
+    // Road 6 — Umihama Coastal Slope Town (STAR Showcase Downhill Seaside Street!)
+    // Drops monotonically from high ridge crest (y=35) straight down to ocean coastal-road (y=9.5)!
+    {
+      id: "umihama-slope",
+      points: [
+        [270, 35.0, -14],
+        [320, 31.5, -12],
+        [368, 26.5, -16],
+        [412, 19.0, -15],
+        [450, 9.5, -14], // Exact T-junction into coastal-road looking straight east at the ocean!
+      ],
+      width: 9.6,
+      surface: "asphalt_yellow",
+      leftEdge: "none",
+      rightEdge: "none",
+      chevrons: false,
+    },
+
+    // Road 7 — Umihama Ridge Drive (sweeps from Forest Picnic Spot past the SE Wind Turbine up to Umihama Slope!)
+    {
+      id: "umihama-ridge-drive",
+      points: [
+        [184, 15.0, 90],  // Exact junction at Forest Picnic Spot / picnic-trail
+        [222, 27.0, 118], // Scenic bend framing SE Wind Turbine (250, 125)
+        [258, 33.5, 62],  // High ridge climb
+        [270, 35.0, -14], // Exact junction into top crest of Umihama Slope!
+      ],
+      width: 10.0,
+      surface: "asphalt_yellow",
+      leftEdge: "none",
+      rightEdge: "none",
+      chevrons: true,
+    },
+
+    // Road 8 — Paved North Connector & Dirt Forest Trails
     {
       id: "picnic-trail",
-      points: [[-55, 14, 100], [80, 16, 135], [184, 15, 90], [320, 15, 250], [465, 15, 250]],
+      points: [[-125, 11.5, 115], [-55, 14, 100], [80, 16, 135], [184, 15, 90], [320, 15, 250], [522, 17, 250]],
       width: 7.5,
       surface: "gravel",
       leftEdge: "none",
@@ -351,9 +391,9 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
     },
     {
       id: "north-connector",
-      points: [[25, 21, -100], [160, 16, -120], [295, 12, -55], [435, 10, -45]],
-      width: 7.5,
-      surface: "gravel",
+      points: [[35, 21, -100], [155, 23, -85], [220, 29, -45], [270, 35.0, -14]],
+      width: 10.0,
+      surface: "asphalt_yellow",
       leftEdge: "none",
       rightEdge: "none",
       chevrons: false,
@@ -386,6 +426,7 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
     { id: "picnic", name: "Forest Picnic Spot", tagline: "Wooden picnic tables & lanterns inside Emerald Pine Forest.", kind: "picnic", x: 184, z: 90, rotY: 0.4, zone: "Emerald Pine Forest" },
     { id: "overlook", name: "Cloudpeak Sunset Overlook", tagline: "Summit viewing deck & campfire above the whole valley.", kind: "overlook", x: -256, z: -400, rotY: 0.7, zone: "Cloudpeak Mountain Pass" },
     { id: "waterfall", name: "Hidden Waterfall", tagline: "Viewing clearing beside the plunging turquoise waterfall pool.", kind: "waterfall", x: 176, z: -330, rotY: 0, zone: "Wisteria River" },
+    { id: "umihama", name: "Umihama Slope", tagline: "Signature coastal hillside street lined with Japanese homes looking straight out to the sea.", kind: "overlook", x: 270, z: -14, rotY: Math.PI / 2, zone: "Umihama Coast" },
     { id: "boatYard", name: "Tourist Boat Yard", tagline: "Plan your route & build your custom houseboat chalet.", kind: "boatYard", x: 505, z: -215, rotY: -Math.PI / 2, zone: "Sakura Coast & Harbor" },
     { id: "riverDock", name: "River Launch Dock", tagline: "Wooden harbor pier extending into the turquoise bay.", kind: "riverDock", x: 515, z: -95, rotY: -Math.PI / 2, zone: "Sakura Coast & Harbor" },
   ];
@@ -463,6 +504,35 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
   base.terrain.heights = applyTerrainBrush(base, 505, -215, 28, 1.0, "flatten", 2.0);
   base.terrain.heights = applyTerrainBrush(base, 515, -95, 22, 1.0, "flatten", 1.8);
 
+  // Crisp seawall drop directly east of coastal-road along Umihama oceanfront (Z = -60..+160)
+  // so ZERO stray green lawn ever blocks the ocean behind the seaside promenade & railing!
+  const coastalDef = roads.find((r) => r.id === "coastal-road")!;
+  const coastalLutPts = sampleRoadSpline(coastalDef, 4);
+  for (let iz = 0; iz <= segmentsZ; iz++) {
+    const wz = -halfZ + iz * stepZ;
+    if (wz < -60 || wz > 170) continue;
+    let roadX = 460;
+    let bestDz = Infinity;
+    for (let k = 0; k < coastalLutPts.length; k++) {
+      const dz = Math.abs(coastalLutPts[k].z - wz);
+      if (dz < bestDz) {
+        bestDz = dz;
+        roadX = coastalLutPts[k].x;
+      }
+    }
+    const seaEdgeX = roadX + coastalDef.width * 0.5 + 1.2;
+    for (let ix = 0; ix <= segmentsX; ix++) {
+      const wx = -halfX + ix * stepX;
+      if (wx <= seaEdgeX) continue;
+      const distOut = wx - seaEdgeX;
+      const drop = Math.min(1, distOut / 14);
+      const idx = iz * stride + ix;
+      base.terrain.heights[idx] = round2(
+        base.terrain.heights[idx] * (1 - drop) + -5.5 * drop
+      );
+    }
+  }
+
   // Strict clearance helper: NO trees on roads, in water, ocean, town buildings or landmarks
   const isBlocked = (x: number, z: number, pad = 4.5): boolean => {
     if (x > getCoastX(z) - 6) return true;
@@ -471,6 +541,8 @@ export function generatePinehavenOpenWorldMap(): ForestMapData {
     if (Math.hypot(x - 176, z + 330) < 36) return true; // Waterfall pool
     if (Math.hypot(x + 256, z + 400) < 28) return true; // Overlook
     if (Math.hypot(x - 184, z - 90) < 16) return true;  // Picnic
+    if (x >= 260 && x <= 452 && z >= -46 && z <= 10) return true; // Keep Umihama Slope houses & view clear!
+    if (Math.hypot(x - 250, z - 125) < 14) return true; // SE Wind Turbine clear
     if (Math.hypot(x - 505, z + 215) < 24) return true; // Boat Yard
     if (Math.hypot(x - 515, z + 95) < 20) return true;  // Dock
     if (Math.hypot(x + 416, z - 100) < 18) return true; // Spawn

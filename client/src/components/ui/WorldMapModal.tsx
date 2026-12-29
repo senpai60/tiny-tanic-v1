@@ -4,10 +4,10 @@ import { carPhysics, hubPlayerState } from "../../store/hubState";
 import { useBoatStore } from "../../store/useBoatStore";
 import { useForestMapStore } from "../../store/useForestMapStore";
 import { useMultiplayerStore } from "../../store/useMultiplayerStore";
+import { getMapAtlas } from "../../world/renderMapAtlas";
 import { findShortestRoadPath, getTerrainDims } from "../../world/terrainUtils";
 import type { MapPOI, POIKind } from "../../world/terrainUtils";
 
-const MAP_IMG_SRC = "/textures/pinehaven_map.png";
 const VIEW_W = 1600;
 const VIEW_H = 1000;
 
@@ -34,8 +34,14 @@ export default function WorldMapModal() {
   const tripPrep = useBoatStore((s) => s.tripPrep);
   const setField = useBoatStore((s) => s.setField);
   const mapData = useForestMapStore((s) => s.mapData);
+  const terrainVersion = useForestMapStore((s) => s.terrainVersion);
   const players = useMultiplayerStore((s) => s.players);
   const selfId = useMultiplayerStore((s) => s.selfId);
+
+  const atlas = useMemo(
+    () => (worldMapOpen && gamePhase === "HUB_FOREST" ? getMapAtlas(mapData, terrainVersion) : null),
+    [worldMapOpen, gamePhase, mapData, terrainVersion]
+  );
 
   const dragRef = useRef<{ active: boolean; lx: number; ly: number }>({
     active: false,
@@ -178,7 +184,7 @@ export default function WorldMapModal() {
             }}
           >
             <img
-              src={MAP_IMG_SRC}
+              src={atlas?.dataUrl ?? "/textures/pinehaven_map.png"}
               alt="Pinehaven Valley Map"
               draggable={false}
               style={{

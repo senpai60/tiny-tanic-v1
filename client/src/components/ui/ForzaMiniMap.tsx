@@ -3,9 +3,9 @@ import { carPhysics, hubPlayerState } from "../../store/hubState";
 import { useBoatStore } from "../../store/useBoatStore";
 import { useForestMapStore } from "../../store/useForestMapStore";
 import { useMultiplayerStore } from "../../store/useMultiplayerStore";
+import { getMapAtlas } from "../../world/renderMapAtlas";
 import { findShortestRoadPath, getTerrainDims } from "../../world/terrainUtils";
 
-const MAP_IMG_SRC = "/textures/pinehaven_map.png";
 const MAP_SIZE = 138;
 const VIEW_WORLD_RADIUS = 235;
 
@@ -20,21 +20,19 @@ export default function ForzaMiniMap() {
   const gpsTargetId = useBoatStore((state) => state.gpsTargetId);
   const setField = useBoatStore((state) => state.setField);
   const mapData = useForestMapStore((state) => state.mapData);
+  const terrainVersion = useForestMapStore((state) => state.terrainVersion);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
+  const atlasCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [distLabel, setDistLabel] = useState<string>("");
 
   const pois = useMemo(() => mapData.pois ?? [], [mapData.pois]);
   const activePOI = gpsTargetId ? pois.find((p) => p.id === gpsTargetId) : null;
 
   useEffect(() => {
-    const img = new Image();
-    img.src = MAP_IMG_SRC;
-    img.onload = () => {
-      imgRef.current = img;
-    };
-  }, []);
+    if (!hasEntered || gamePhase !== "HUB_FOREST") return;
+    atlasCanvasRef.current = getMapAtlas(mapData, terrainVersion).canvas;
+  }, [hasEntered, gamePhase, mapData, terrainVersion]);
 
   useEffect(() => {
     if (!hasEntered || gamePhase !== "HUB_FOREST") return;
@@ -47,7 +45,7 @@ export default function ForzaMiniMap() {
     const tick = (now: number) => {
       const cvs = canvasRef.current;
       const ctx = cvs?.getContext("2d");
-      const img = imgRef.current;
+      const img = atlasCanvasRef.current;
       if (cvs && ctx) {
         const inCar = useBoatStore.getState().hubMode !== "ROAMING";
         const px = inCar ? carPhysics.x : hubPlayerState.x;
@@ -76,11 +74,11 @@ export default function ForzaMiniMap() {
         ctx.fillStyle = "#0a2738";
         ctx.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
 
-        if (img && img.naturalWidth > 0) {
-          const sx = ((px + halfX - VIEW_WORLD_RADIUS) / sizeX) * img.naturalWidth;
-          const sy = ((pz + halfZ - VIEW_WORLD_RADIUS) / sizeZ) * img.naturalHeight;
-          const sw = ((VIEW_WORLD_RADIUS * 2) / sizeX) * img.naturalWidth;
-          const sh = ((VIEW_WORLD_RADIUS * 2) / sizeZ) * img.naturalHeight;
+        if (img && img.width > 0) {
+          const sx = ((px + halfX - VIEW_WORLD_RADIUS) / sizeX) * img.width;
+          const sy = ((pz + halfZ - VIEW_WORLD_RADIUS) / sizeZ) * img.height;
+          const sw = ((VIEW_WORLD_RADIUS * 2) / sizeX) * img.width;
+          const sh = ((VIEW_WORLD_RADIUS * 2) / sizeZ) * img.height;
           ctx.drawImage(img, sx, sy, sw, sh, 0, 0, MAP_SIZE, MAP_SIZE);
         }
 

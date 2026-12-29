@@ -1,32 +1,25 @@
 import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
-import { useGLTF } from "@react-three/drei";
+import { Text, useGLTF } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { useBoatStore } from "../store/useBoatStore";
 import { useForestMapStore } from "../store/useForestMapStore";
 import { IS_MOBILE_GPU } from "../utils/device";
-import { registerDrivableMesh } from "./colliderRegistry";
 import { registerBoxObstacles } from "./obstacleColliders";
 import type { BoxObstacle } from "./obstacleColliders";
-import { getTerrainHeight } from "./terrainUtils";
+import { getTerrainHeight, sampleRoadSpline } from "./terrainUtils";
 
 const HOUSE_TILE_PATH = "/models/house_coast_tile.glb";
 const HOUSE_WOOD_PATH = "/models/house_coast_wood.glb";
 const HOUSE_TERRA_PATH = "/models/house_coast_terra.glb";
 const POLE_PATH = "/models/utility_pole.glb";
+const VENDING_PATH = "/models/prop_vending_jp.glb";
+const LAMP_PATH = "/models/streetlamp_town.glb";
 
-// Umihama Slope: cresting the high ridge beside SE wind turbine (250, 125) and
-// sweeping straight downhill along Z ≈ -14 directly toward the turquoise ocean!
-const SLOPE_START_X = 270;
-const SLOPE_END_X = 452;
-const SLOPE_WIDTH = 8.4;
-
-function slopeCenterZ(x: number): number {
-  const t = THREE.MathUtils.clamp((x - SLOPE_START_X) / (SLOPE_END_X - SLOPE_START_X), 0, 1);
-  // Very subtle graceful S-curve just like the Kamakura coastal reference!
-  return -14 + Math.sin(t * Math.PI * 1.45) * 3.8;
-}
+// Organic alternating patterns so roofs never read as stiff repeating stripes
+const NORTH_PATTERN: ReadonlyArray<0 | 1 | 2> = [0, 1, 2, 0, 2, 1, 1, 0, 2, 0, 1, 2, 0, 2, 1, 0, 2, 1, 0, 1, 2];
+const SOUTH_PATTERN: ReadonlyArray<0 | 1 | 2> = [1, 0, 2, 1, 0, 0, 2, 1, 2, 0, 1, 0, 2, 1, 0, 2, 1, 0, 2, 1, 0];
 
 class CoastalBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -44,13 +37,13 @@ function hash01(n: number): number {
 }
 
 /**
- * 3-step Ghibli cel-shading ramp for sunlit plaster roofs & walls.
+ * 3-step Ghibli cel-shading ramp for sunlit plaster walls & painted roofs.
  */
 function createToonRamp(): THREE.DataTexture {
   const data = new Uint8Array([
-    146, 146, 146, 255, // Cool crisp shadow side
-    212, 212, 212, 255, // Soft painted mid-tone
-    255, 255, 255, 255, // Bright sunlit highlight
+    144, 144, 144, 255, // Cool crisp shadow side
+    210, 210, 210, 255, // Soft painted mid-tone
+    255, 255, 255, 255, // Sunlit highlight
   ]);
   const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
   tex.minFilter = THREE.NearestFilter;
@@ -61,8 +54,9 @@ function createToonRamp(): THREE.DataTexture {
 }
 
 /**
- * Ultra-lightweight 2D painted Ghibli bush & coastal foliage card (2 tris per card!).
- * Saves massive GPU/mobile fill & triangle budget compared to 3D foliage meshes.
+ * Ultra-lightweight 2D painted Ghibli bush & coastal foliage card CanvasTexture.
+ * Rendered on crossed '+' quads (only 4 tris per bush!) so they stay lush and full
+ * from EVERY camera angle while saving massive GPU/mobile hardware budget.
  */
 function createPaintedBushTexture(withFlowers: boolean): THREE.CanvasTexture {
   const S = 256;
@@ -72,32 +66,31 @@ function createPaintedBushTexture(withFlowers: boolean): THREE.CanvasTexture {
   const ctx = c.getContext("2d")!;
   ctx.clearRect(0, 0, S, S);
 
-  // Scalloped overlapping bush puffs: deep cool teal core -> emerald mid -> bright lime top
   const puffs = [
-    { x: 128, y: 175, r: 78, col: "#1d5d46" },
-    { x: 64,  y: 186, r: 58, col: "#1b5544" },
-    { x: 192, y: 186, r: 58, col: "#1b5544" },
-    { x: 92,  y: 146, r: 56, col: "#2f7d46" },
-    { x: 164, y: 148, r: 54, col: "#2b7344" },
-    { x: 128, y: 118, r: 58, col: "#449945" },
-    { x: 68,  y: 152, r: 44, col: "#3c8d45" },
-    { x: 188, y: 154, r: 44, col: "#3c8d45" },
-    { x: 100, y: 98,  r: 40, col: "#74c245" },
-    { x: 154, y: 102, r: 38, col: "#6ab843" },
-    { x: 126, y: 80,  r: 34, col: "#a9e055" },
-    { x: 84,  y: 118, r: 26, col: "#9dd84e" },
-    { x: 172, y: 118, r: 28, col: "#a4dc50" },
+    { x: 128, y: 178, r: 78, col: "#1d5d46" },
+    { x: 64,  y: 188, r: 58, col: "#1b5544" },
+    { x: 192, y: 188, r: 58, col: "#1b5544" },
+    { x: 90,  y: 146, r: 58, col: "#2f7d46" },
+    { x: 166, y: 148, r: 56, col: "#2b7344" },
+    { x: 128, y: 116, r: 60, col: "#449945" },
+    { x: 66,  y: 152, r: 46, col: "#3c8d45" },
+    { x: 190, y: 154, r: 46, col: "#3c8d45" },
+    { x: 98,  y: 96,  r: 42, col: "#74c245" },
+    { x: 156, y: 100, r: 40, col: "#6ab843" },
+    { x: 128, y: 78,  r: 36, col: "#a9e055" },
+    { x: 82,  y: 116, r: 28, col: "#9dd84e" },
+    { x: 174, y: 116, r: 30, col: "#a4dc50" },
   ];
 
-  // Crisp subtle Ghibli warm-charcoal ink silhouette pass behind puffs
-  ctx.fillStyle = "#242923";
+  // Crisp Ghibli warm-charcoal ink edge silhouette
+  ctx.fillStyle = "#222923";
   for (const p of puffs) {
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.r + 4.5, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Painted leaf puffs
+  // Painted cel-stepped foliage puffs
   for (const p of puffs) {
     ctx.fillStyle = p.col;
     ctx.beginPath();
@@ -117,15 +110,14 @@ function createPaintedBushTexture(withFlowers: boolean): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  // Tiny cheerful pastel white / orange / sky-blue potted flower dots
   if (withFlowers) {
     const fCols = ["#fffdf5", "#ffd166", "#ff7b54", "#8fd3ff"];
-    for (let i = 0; i < 16; i++) {
-      const fx = 52 + hash01(i * 19.3) * 152;
-      const fy = 86 + hash01(i * 23.7) * 110;
+    for (let i = 0; i < 18; i++) {
+      const fx = 48 + hash01(i * 19.3) * 160;
+      const fy = 82 + hash01(i * 23.7) * 114;
       ctx.fillStyle = fCols[i % fCols.length];
       ctx.beginPath();
-      ctx.arc(fx, fy, 4.2 + hash01(i * 3) * 2.5, 0, Math.PI * 2);
+      ctx.arc(fx, fy, 4.4 + hash01(i * 3) * 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -137,99 +129,142 @@ function createPaintedBushTexture(withFlowers: boolean): THREE.CanvasTexture {
 }
 
 /**
- * Hand-inked sunlit anime asphalt road texture with painted cream edge lines & center wear.
+ * Builds a single crossed '+' billboard geometry (2 perpendicular planes = 4 tris total!).
+ * Never looks razor-thin sideways when driving down the coastal street.
  */
-function createCoastalAsphaltTexture(): THREE.CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext("2d")!;
+function createCrossCardGeometry(): THREE.BufferGeometry {
+  const g1 = new THREE.PlaneGeometry(1, 1);
+  const g2 = new THREE.PlaneGeometry(1, 1);
+  g2.rotateY(Math.PI / 2);
 
-  // Warm sunlit Japanese coastal concrete-asphalt tone (matches Kamakura photo!)
-  ctx.fillStyle = "#b8b4aa";
-  ctx.fillRect(0, 0, 256, 256);
+  const p1 = g1.attributes.position.array as Float32Array;
+  const p2 = g2.attributes.position.array as Float32Array;
+  const pos = new Float32Array(p1.length + p2.length);
+  pos.set(p1, 0);
+  pos.set(p2, p1.length);
 
-  // Darker tire-track lanes
-  ctx.fillStyle = "rgba(86, 92, 102, 0.24)";
-  ctx.fillRect(46, 0, 52, 256);
-  ctx.fillRect(158, 0, 52, 256);
+  const u1 = g1.attributes.uv.array as Float32Array;
+  const u2 = g2.attributes.uv.array as Float32Array;
+  const uv = new Float32Array(u1.length + u2.length);
+  uv.set(u1, 0);
+  uv.set(u2, u1.length);
 
-  // Subtle gouache speckle grain
-  for (let i = 0; i < 420; i++) {
-    const x = hash01(i * 3.1) * 256;
-    const y = hash01(i * 7.7) * 256;
-    ctx.fillStyle = i % 2 === 0 ? "rgba(255,250,240,0.16)" : "rgba(56,62,72,0.14)";
-    ctx.fillRect(x, y, 2 + hash01(i * 5) * 4, 4 + hash01(i * 9) * 10);
+  const n1 = g1.attributes.normal.array as Float32Array;
+  const n2 = g2.attributes.normal.array as Float32Array;
+  const nrm = new Float32Array(n1.length + n2.length);
+  // Bias normals upward for soft velvety Ghibli sunlit shading
+  for (let i = 0; i < n1.length; i += 3) {
+    nrm[i] = n1[i] * 0.25;
+    nrm[i + 1] = 0.94;
+    nrm[i + 2] = n1[i + 2] * 0.25;
+  }
+  for (let i = 0; i < n2.length; i += 3) {
+    nrm[n1.length + i] = n2[i] * 0.25;
+    nrm[n1.length + i + 1] = 0.94;
+    nrm[n1.length + i + 2] = n2[i + 2] * 0.25;
   }
 
-  // Crisp anime edge lines (soft cream-white)
-  ctx.fillStyle = "#f4f1ea";
-  ctx.fillRect(16, 0, 8, 256);
-  ctx.fillRect(232, 0, 8, 256);
+  const i1 = Array.from(g1.index!.array);
+  const i2 = Array.from(g2.index!.array).map((v) => v + 4);
 
-  // Subtle center gutter/seam & occasional manhole dot feel
-  ctx.fillStyle = "rgba(62, 68, 78, 0.35)";
-  ctx.fillRect(126, 0, 3, 256);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute("normal", new THREE.BufferAttribute(nrm, 3));
+  geo.setIndex([...i1, ...i2]);
+  g1.dispose();
+  g2.dispose();
+  return geo;
+}
 
+/**
+ * Subtle tiled seaside boardwalk promenade texture (cream/peach-tinted coastal tiles).
+ */
+function createPromenadeTileTexture(): THREE.CanvasTexture {
+  const S = 256;
+  const c = document.createElement("canvas");
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#f2ebe3";
+  ctx.fillRect(0, 0, S, S);
+  ctx.strokeStyle = "rgba(130, 140, 158, 0.35)";
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo(0, i * 64);
+    ctx.lineTo(S, i * 64);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(i * 64, 0);
+    ctx.lineTo(i * 64, S);
+    ctx.stroke();
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.repeat.set(1, 22);
+  tex.repeat.set(1.2, 24);
   tex.needsUpdate = true;
   return tex;
 }
 
 /**
- * Builds a drivable sloped asphalt ribbon geometry with downward side skirts so it sits
- * flush on the hillside with zero floating gaps, plus a connecting ramp from the turbine ridge.
+ * Blue-and-white striped seaside awning texture matching the cozy oceanfront vending spot.
  */
-function buildSlopeRoadGeometry(
-  pts: Array<{ x: number; y: number; z: number }>,
-  width: number
+function createBlueAwningTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 64;
+  const ctx = c.getContext("2d")!;
+  for (let i = 0; i < 8; i++) {
+    ctx.fillStyle = i % 2 === 0 ? "#4a9be0" : "#f7fbff";
+    ctx.fillRect(i * 16, 0, 16, 64);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Builds the continuous concrete seaside promenade + deep seawall skirt dropping into the ocean.
+ */
+function buildSeasidePromenadeGeometry(
+  pts: Array<{ x: number; y: number; z: number; nx: number; nz: number }>,
+  innerOff: number,
+  outerOff: number
 ): THREE.BufferGeometry {
-  const hw = width * 0.5;
-  const skirtDrop = 2.6;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
+  const wallDrop = 16.0;
 
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
-    const prev = pts[Math.max(0, i - 1)];
-    const next = pts[Math.min(pts.length - 1, i + 1)];
-    let tx = next.x - prev.x;
-    let tz = next.z - prev.z;
-    const len = Math.hypot(tx, tz) || 1;
-    tx /= len;
-    tz /= len;
-    // Left perpendicular
-    const nx = -tz;
-    const nz = tx;
-    const v = i / (pts.length - 1);
+    const v = i / Math.max(1, pts.length - 1);
+    const ix = p.x + p.nx * innerOff;
+    const iz = p.z + p.nz * innerOff;
+    const ox = p.x + p.nx * outerOff;
+    const oz = p.z + p.nz * outerOff;
+    const y = p.y + 0.14;
 
-    // 4 vertices per cross section: left-skirt, left-top, right-top, right-skirt
+    // 3 vertices: road-side inner lip, ocean-side top edge, deep underwater seawall foot
     positions.push(
-      p.x + nx * (hw + 0.6), p.y - skirtDrop, p.z + nz * (hw + 0.6),
-      p.x + nx * hw,         p.y,             p.z + nz * hw,
-      p.x - nx * hw,         p.y,             p.z - nz * hw,
-      p.x - nx * (hw + 0.6), p.y - skirtDrop, p.z - nz * (hw + 0.6)
+      ix, y, iz,
+      ox, y, oz,
+      ox, y - wallDrop, oz
     );
-    uvs.push(
-      0, v,
-      0.04, v,
-      0.96, v,
-      1, v
-    );
+    uvs.push(0, v, 1, v, 1, v + 0.1);
   }
 
   for (let i = 0; i < pts.length - 1; i++) {
-    const a = i * 4;
-    const b = (i + 1) * 4;
-    // Left skirt, road top, right skirt
-    indices.push(a + 0, a + 1, b + 1, a + 0, b + 1, b + 0);
-    indices.push(a + 1, a + 2, b + 2, a + 1, b + 2, b + 1);
-    indices.push(a + 2, a + 3, b + 3, a + 2, b + 3, b + 2);
+    const a = i * 3;
+    const b = (i + 1) * 3;
+    // Top deck (CCW facing +Y when innerOff < outerOff on right side of south-heading road)
+    indices.push(a + 0, b + 0, b + 1, a + 0, b + 1, a + 1);
+    // Vertical seawall face facing outward toward ocean
+    indices.push(a + 1, b + 1, b + 2, a + 1, b + 2, a + 2);
   }
 
   const geo = new THREE.BufferGeometry();
@@ -242,7 +277,7 @@ function buildSlopeRoadGeometry(
 
 /**
  * Adds crisp Ghibli pen-and-ink EdgesGeometry linework + 3-step MeshToonMaterial
- * onto cloned coastal house GLB scenes (zero corner gaps, super cheap on mobile!).
+ * onto cloned coastal house GLB scenes (zero corner cracks, super cheap on mobile!).
  */
 function stylizeCoastalHouse(
   source: THREE.Group,
@@ -291,7 +326,6 @@ function stylizeCoastalHouse(
     edgeTargets.push(obj);
   });
 
-  // Hand-drawn anime ink outlines around roofs, balconies, windows, AC units & walls!
   for (const mesh of edgeTargets) {
     const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 26);
     const lines = new THREE.LineSegments(edgesGeo, inkMat);
@@ -338,182 +372,202 @@ function CoastalSlopeTownInner() {
   const gWood = useGLTF(HOUSE_WOOD_PATH, true);
   const gTerra = useGLTF(HOUSE_TERRA_PATH, true);
   const gPole = useGLTF(POLE_PATH, true);
+  const gVending = useGLTF(VENDING_PATH, true);
+  const gLamp = useGLTF(LAMP_PATH, true);
 
   const mapData = useForestMapStore((s) => s.mapData);
   const terrainVersion = useForestMapStore((s) => s.terrainVersion);
 
-  const slopeRoadRef = useRef<THREE.Mesh>(null);
-  const approachRoadRef = useRef<THREE.Mesh>(null);
   const bushInstRef = useRef<THREE.InstancedMesh>(null);
   const flowerBushInstRef = useRef<THREE.InstancedMesh>(null);
+  const railPostInstRef = useRef<THREE.InstancedMesh>(null);
+  const railBarInstRef = useRef<THREE.InstancedMesh>(null);
   const winMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
 
   const built = useMemo(() => {
     void terrainVersion;
+
+    // Pull the OFFICIAL carved `umihama-slope` road spline from forestMapData.json!
+    // RoadSystem.tsx renders the real asphalt surface, wet reflections & 4-wheel colliders.
+    const slopeRoad = mapData.roads.find((r) => r.id === "umihama-slope");
+    if (!slopeRoad) {
+      return null;
+    }
+
+    const samples = sampleRoadSpline(slopeRoad, 1.0);
+    if (samples.length < 2) return null;
+
+    // Compute cumulative arc length along the official spline
+    const arc: number[] = [0];
+    for (let i = 1; i < samples.length; i++) {
+      arc.push(arc[i - 1] + Math.hypot(samples[i].x - samples[i - 1].x, samples[i].z - samples[i - 1].z));
+    }
+    const totalLen = arc[arc.length - 1];
+
+    const sampleAtDist = (dist: number) => {
+      const d = THREE.MathUtils.clamp(dist, 0, totalLen);
+      let idx = 0;
+      while (idx < arc.length - 2 && arc[idx + 1] < d) idx++;
+      const span = Math.max(1e-4, arc[idx + 1] - arc[idx]);
+      const t = (d - arc[idx]) / span;
+      const a = samples[idx];
+      const b = samples[idx + 1];
+      return {
+        x: THREE.MathUtils.lerp(a.x, b.x, t),
+        y: THREE.MathUtils.lerp(a.y, b.y, t),
+        z: THREE.MathUtils.lerp(a.z, b.z, t),
+        tx: THREE.MathUtils.lerp(a.tx, b.tx, t),
+        tz: THREE.MathUtils.lerp(a.tz, b.tz, t),
+        nx: THREE.MathUtils.lerp(a.nx, b.nx, t),
+        nz: THREE.MathUtils.lerp(a.nz, b.nz, t),
+      };
+    };
 
     const disposables: Array<{ dispose: () => void }> = [];
     const toonRamp = createToonRamp();
     const inkMat = new THREE.LineBasicMaterial({
       color: "#242126",
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.80,
     });
     const bushTexPlain = createPaintedBushTexture(false);
     const bushTexFlower = createPaintedBushTexture(true);
-    const asphaltTex = createCoastalAsphaltTexture();
-    disposables.push(toonRamp, inkMat, bushTexPlain, bushTexFlower, asphaltTex);
+    const crossCardGeo = createCrossCardGeometry();
+    disposables.push(toonRamp, inkMat, bushTexPlain, bushTexFlower, crossCardGeo);
 
-    // 1. Build main Kamakura-style downhill coastal slope road + short ridge approach from SE turbine
-    const slopePts: Array<{ x: number; y: number; z: number }> = [];
-    const STEPS = 28;
-    for (let i = 0; i <= STEPS; i++) {
-      const s = i / STEPS;
-      const x = THREE.MathUtils.lerp(SLOPE_START_X, SLOPE_END_X, s);
-      const z = slopeCenterZ(x);
-      const rawY = getTerrainHeight(x, z, mapData);
-      // Smooth monotonic slope line slightly elevated (+0.28m) so zero terrain poke-through
-      const y = rawY + (i === 0 || i === STEPS ? 0.08 : 0.28);
-      slopePts.push({ x, y, z });
-    }
-    const slopeGeo = buildSlopeRoadGeometry(slopePts, SLOPE_WIDTH);
-    disposables.push(slopeGeo);
-
-    // Short scenic approach connecting SE Wind Turbine ridge (248, 86) into top of Umihama Slope (272, -14)
-    const approachPts: Array<{ x: number; y: number; z: number }> = [];
-    const AP_STEPS = 16;
-    for (let i = 0; i <= AP_STEPS; i++) {
-      const s = i / AP_STEPS;
-      const x = THREE.MathUtils.lerp(245, SLOPE_START_X + 2, s);
-      const z = THREE.MathUtils.lerp(95, slopeCenterZ(SLOPE_START_X), s) + Math.sin(s * Math.PI) * 8;
-      const rawY = getTerrainHeight(x, z, mapData);
-      approachPts.push({ x, y: rawY + (i === 0 || i === AP_STEPS ? 0.08 : 0.24), z });
-    }
-    const approachGeo = buildSlopeRoadGeometry(approachPts, 7.6);
-    disposables.push(approachGeo);
-
-    const roadMat = new THREE.MeshToonMaterial({
-      color: "#dedad0",
-      map: asphaltTex,
-      gradientMap: toonRamp,
-    });
-    disposables.push(roadMat);
-
-    // 2. Pack 3 distinct Japanese coastal houses TIGHTLY side-by-side along BOTH sides of the slope!
+    const roadHW = slopeRoad.width * 0.5;
     const widths: [number, number, number] = [7.4, 6.6, 7.0];
     const houses: HousePlacement[] = [];
     const houseBoxes: BoxObstacle[] = [];
     const bushCards: BushCardSpec[] = [];
     const flowerBushCards: BushCardSpec[] = [];
 
-    const sampleSlopeY = (x: number) => {
-      const z = slopeCenterZ(x);
-      return getTerrainHeight(x, z, mapData);
-    };
-    const sampleSlopeAngle = (x: number) => {
-      const dz = slopeCenterZ(x + 2) - slopeCenterZ(x - 2);
-      return Math.atan2(dz, 4);
-    };
-
-    // Helper: pack a tight continuous row along north (-1) or south (+1) side
-    const buildRow = (side: -1 | 1, startX: number, endX: number, rowOffset: number, seedBase: number) => {
-      let cx = startX;
+    // Pack tight continuous Japanese coastal rows along BOTH sides of the official spline!
+    // Leave clean opening at top crest (0..12m) & bottom T-junction onto coastal-road (totalLen - 18m..end).
+    const buildSideRow = (
+      side: -1 | 1,
+      startDist: number,
+      endDist: number,
+      pattern: ReadonlyArray<0 | 1 | 2>,
+      seedBase: number
+    ) => {
+      let d = startDist;
       let idx = 0;
-      while (cx < endX) {
-        const variant = ((idx + (side > 0 ? 1 : 0)) % 3) as 0 | 1 | 2;
+      while (d < endDist) {
+        const variant = pattern[idx % pattern.length];
         const w = widths[variant];
-        const centerX = cx + w * 0.5;
-        const rz = slopeCenterZ(centerX);
-        const yawRoad = sampleSlopeAngle(centerX);
-        // Place house front flush right behind curb edge (+0.18m natural Japanese gap between neighbors!)
-        const z = rz + side * (SLOPE_WIDTH * 0.5 + rowOffset);
-        const y = Math.min(sampleSlopeY(centerX), getTerrainHeight(centerX, z, mapData)) - 0.12;
-        // Front of GLB faces +Z -> North row faces +Z (rotY ≈ -yawRoad), South row faces -Z (Math.PI - yawRoad)
-        const rotY = side === -1 ? -yawRoad : Math.PI - yawRoad;
+        const centerDist = d + w * 0.5;
+        if (centerDist > endDist) break;
+
+        const pt = sampleAtDist(centerDist);
+        // Offset tightly beside curb edge (+ subtle organic setback jitter!)
+        const setback = roadHW + 4.25 + (hash01(seedBase + idx * 17) - 0.5) * 0.45;
+        const hx = pt.x + pt.nx * side * setback;
+        const hz = pt.z + pt.nz * side * setback;
+        const roadY = getTerrainHeight(pt.x, pt.z, mapData);
+        const houseGroundY = getTerrainHeight(hx, hz, mapData);
+        const hy = Math.min(roadY, houseGroundY) - 0.14;
+
+        // House front in GLB faces +Z -> point inward perpendicular (-side * normal)
+        const dirX = -pt.nx * side;
+        const dirZ = -pt.nz * side;
+        const rotY = Math.atan2(dirX, dirZ);
 
         houses.push({
-          id: `${side > 0 ? "s" : "n"}_${idx}`,
+          id: `${side > 0 ? "r" : "l"}_${idx}`,
           variant,
-          x: centerX,
-          y,
-          z,
+          x: hx,
+          y: hy,
+          z: hz,
           rotY,
           scale: 1.0,
         });
 
-        // Register solid obstacle collider for each house footprint
         houseBoxes.push({
-          x: centerX,
-          z,
+          x: hx,
+          z: hz,
           hx: w * 0.5,
           hz: 3.9,
           cosY: Math.cos(rotY),
           sinY: Math.sin(rotY),
         });
 
-        // Ultra-cheap 2D painted Ghibli bush cards bursting over boundary walls & doors!
-        const wallZ = rz + side * (SLOPE_WIDTH * 0.5 + 0.85);
-        const wy = sampleSlopeY(centerX) + 0.15;
+        // Crossed 2D painted Ghibli bushes bursting cleanly over front boundary walls!
+        const wallOff = roadHW + 0.78;
+        const wx = pt.x + pt.nx * side * wallOff;
+        const wz = pt.z + pt.nz * side * wallOff;
         const bushCount = IS_MOBILE_GPU ? 2 : 3;
         for (let b = 0; b < bushCount; b++) {
-          const bx = centerX + (b - (bushCount - 1) * 0.5) * 2.4 + (hash01(seedBase + idx * 17 + b * 7) - 0.5) * 0.9;
-          const bScale = 1.65 + hash01(seedBase + idx * 11 + b * 13) * 1.15;
-          const target = b === 1 ? flowerBushCards : bushCards;
-          target.push({
+          const along = (b - (bushCount - 1) * 0.5) * 2.35 + (hash01(seedBase + idx * 13 + b * 7) - 0.5) * 0.7;
+          const bScale = 1.55 + hash01(seedBase + idx * 11 + b * 19) * 1.1;
+          const bx = wx + pt.tx * along;
+          const bz = wz + pt.tz * along;
+          const by = getTerrainHeight(bx, bz, mapData) + bScale * 0.44;
+          const dest = b === 1 ? flowerBushCards : bushCards;
+          dest.push({
             x: bx,
-            y: wy + bScale * 0.58,
-            z: wallZ - side * 0.15,
-            rotY: (hash01(idx * 29 + b) - 0.5) * 0.65,
+            y: by,
+            z: bz,
+            rotY: hash01(seedBase + idx * 29 + b) * Math.PI,
             sx: bScale * 1.25,
             sy: bScale,
             tint: b % 2 === 0 ? "#c8ed7c" : "#ffffff",
           });
         }
 
-        cx += w + 0.22 + hash01(seedBase + idx * 31) * 0.25;
+        // Tiny authentic Japanese spacing (0.14m - 0.36m between neighbors!)
+        d += w + 0.14 + hash01(seedBase + idx * 31) * 0.22;
         idx++;
       }
     };
 
-    buildRow(-1, 280, 426, 4.45, 100);
-    buildRow(1, 286, 412, 4.45, 500);
+    // Note: spline sample normal points LEFT (-tz, tx); moving East (+X): -1 = north/left, +1 = south/right
+    buildSideRow(-1, 14, totalLen - 22, NORTH_PATTERN, 100);
+    buildSideRow(1, 16, totalLen - 30, SOUTH_PATTERN, 500);
 
-    // Stepped upper hillside backdrop row (matching reference left green hillside houses!)
-    const upperSpots = [292, 314, 336, 360, 386, 408];
-    upperSpots.forEach((ux, i) => {
-      const uz = slopeCenterZ(ux) - 18.5 - (i % 2) * 3.0;
-      const uy = getTerrainHeight(ux, uz, mapData) - 0.2;
-      const variant = ((i + 2) % 3) as 0 | 1 | 2;
+    // Upper stepped hillside backdrop cottages (just like the reference left green hill!)
+    const upperCount = 6;
+    for (let i = 0; i < upperCount; i++) {
+      const dist = 24 + (i / (upperCount - 1)) * (totalLen - 64);
+      const pt = sampleAtDist(dist);
+      const off = roadHW + 18.5 + (i % 2) * 3.8;
+      const ux = pt.x - pt.nx * off;
+      const uz = pt.z - pt.nz * off;
+      const uy = getTerrainHeight(ux, uz, mapData) - 0.25;
+      const rotY = Math.atan2(pt.nx, pt.nz);
       houses.push({
         id: `up_${i}`,
-        variant,
+        variant: ((i + 1) % 3) as 0 | 1 | 2,
         x: ux,
         y: uy,
         z: uz,
-        rotY: -sampleSlopeAngle(ux),
+        rotY,
         scale: 0.96,
       });
-    });
+    }
 
-    // Dense 2D painted Ghibli tree/bush backdrop wall climbing up the left green hillside (only 2 tris per card!)
-    const canopyCount = IS_MOBILE_GPU ? 58 : 96;
+    // Lush 2D crossed painted canopy/bush hillside backdrop behind the north row (only 4 tris per card!)
+    const canopyCount = IS_MOBILE_GPU ? 56 : 92;
     for (let i = 0; i < canopyCount; i++) {
-      const cx = 266 + hash01(i * 41.3) * 168;
-      const depth = 11.5 + hash01(i * 17.9) * 28.0;
-      const cz = slopeCenterZ(cx) - depth;
+      const dist = 8 + hash01(i * 41.3) * (totalLen - 24);
+      const pt = sampleAtDist(dist);
+      const off = roadHW + 10.5 + hash01(i * 17.9) * 28.0;
+      const cx = pt.x - pt.nx * off;
+      const cz = pt.z - pt.nz * off;
       const cy = getTerrainHeight(cx, cz, mapData);
-      const sc = 4.2 + hash01(i * 29.1) * 4.6;
+      const sc = 3.8 + hash01(i * 29.1) * 4.4;
       bushCards.push({
         x: cx,
-        y: cy + sc * 0.56,
+        y: cy + sc * 0.42,
         z: cz,
-        rotY: (hash01(i * 13.7) - 0.5) * 0.9,
-        sx: sc * 1.32,
-        sy: sc * 1.05,
+        rotY: hash01(i * 13.7) * Math.PI,
+        sx: sc * 1.28,
+        sy: sc * 1.0,
         tint: hash01(i * 7.3) > 0.45 ? "#b8e66c" : "#8bd15d",
       });
     }
 
-    // 3. Stylize 3 base house templates + clone per placement
+    // Stylize 3 base house templates
     const winMats: THREE.MeshStandardMaterial[] = [];
     const baseSources = [gTile.scene, gWood.scene, gTerra.scene];
     const houseObjects = houses.map((h) => ({
@@ -521,14 +575,15 @@ function CoastalSlopeTownInner() {
       obj: stylizeCoastalHouse(baseSources[h.variant], toonRamp, inkMat, winMats, disposables),
     }));
 
-    // 4. Concrete utility poles + sagging overhead black power cables along right downhill curb!
+    // Concrete utility poles + sagging overhead black power cables along the right curb
     const polePlacements: Array<{ x: number; y: number; z: number; rotY: number; scene: THREE.Group }> = [];
     const poleCount = 6;
     for (let i = 0; i < poleCount; i++) {
-      const s = 0.08 + (i / (poleCount - 1)) * 0.84;
-      const px = THREE.MathUtils.lerp(SLOPE_START_X, SLOPE_END_X, s);
-      const pz = slopeCenterZ(px) + SLOPE_WIDTH * 0.5 + 0.55;
-      const py = getTerrainHeight(px, slopeCenterZ(px), mapData) - 0.1;
+      const dist = 16 + (i / (poleCount - 1)) * (totalLen - 38);
+      const pt = sampleAtDist(dist);
+      const px = pt.x + pt.nx * (roadHW + 0.55);
+      const pz = pt.z + pt.nz * (roadHW + 0.55);
+      const py = getTerrainHeight(pt.x, pt.z, mapData) - 0.12;
       const poleClone = gPole.scene.clone(true);
       poleClone.traverse((o) => {
         if (o instanceof THREE.Mesh) {
@@ -541,17 +596,16 @@ function CoastalSlopeTownInner() {
         x: px,
         y: py,
         z: pz,
-        rotY: Math.PI * 0.5 - sampleSlopeAngle(px),
+        rotY: Math.atan2(pt.tx, pt.tz),
         scene: poleClone,
       });
     }
 
-    // Build sagging catenary wire geometry connecting utility pole tops down to the ocean!
     const wirePositions: number[] = [];
     for (let i = 0; i < polePlacements.length - 1; i++) {
       const a = polePlacements[i];
       const b = polePlacements[i + 1];
-      for (const offsetZ of [-0.55, 0.55]) {
+      for (const offsetZ of [-0.52, 0.52]) {
         const segs = 8;
         for (let k = 0; k < segs; k++) {
           const t0 = k / segs;
@@ -574,8 +628,13 @@ function CoastalSlopeTownInner() {
     const wireMat = new THREE.LineBasicMaterial({ color: "#1d222b" });
     disposables.push(wireGeo, wireMat);
 
-    // 5. Shared 2-tri card geometry & alphaTest materials for 2D painted bushes (ZERO heavy 3D meshes!)
-    const cardGeo = new THREE.PlaneGeometry(1, 1);
+    // Entrance wooden signpost framing the top ridge crest of Umihama Slope!
+    const crestPt = sampleAtDist(6);
+    const signX = crestPt.x - crestPt.nx * (roadHW + 1.8);
+    const signZ = crestPt.z - crestPt.nz * (roadHW + 1.8);
+    const signY = getTerrainHeight(signX, signZ, mapData);
+    const signRotY = Math.atan2(-crestPt.tx, -crestPt.tz);
+
     const bushMatPlain = new THREE.MeshToonMaterial({
       map: bushTexPlain,
       gradientMap: toonRamp,
@@ -588,28 +647,171 @@ function CoastalSlopeTownInner() {
       alphaTest: 0.44,
       side: THREE.DoubleSide,
     });
-    disposables.push(cardGeo, bushMatPlain, bushMatFlower);
+    disposables.push(bushMatPlain, bushMatFlower);
+
+    // ------------------------------------------------------------------
+    // SEASIDE PROMENADE, WHITE-BLUE PICKET RAILING & ROMANTIC BENCH SPOT
+    // Right across the T-junction on the ocean side of coastal-road!
+    // ------------------------------------------------------------------
+    const promTex = createPromenadeTileTexture();
+    const awningTex = createBlueAwningTexture();
+    disposables.push(promTex, awningTex);
+
+    const coastalRoad = mapData.roads.find((r) => r.id === "coastal-road");
+    const promPts: Array<{ x: number; y: number; z: number; nx: number; nz: number }> = [];
+    const postMatrices: THREE.Matrix4[] = [];
+    const barMatrices: THREE.Matrix4[] = [];
+    let spotPos: [number, number, number] = [458, 9.6, -14];
+    let spotRotY = Math.PI * 0.5;
+    let promGeo: THREE.BufferGeometry | null = null;
+
+    if (coastalRoad) {
+      const cSamples = sampleRoadSpline(coastalRoad, 3.0);
+      // Pick the ocean-facing stretch flanking Umihama Slope (Z = -62 .. +120)
+      const slice = cSamples.filter((s) => s.z >= -62 && s.z <= 120);
+      if (slice.length >= 2) {
+        // Ensure normal points strictly EAST (+X toward ocean)
+        for (const s of slice) {
+          const eastSign = s.nx >= 0 ? 1 : -1;
+          const enx = s.nx * eastSign;
+          const enz = s.nz * eastSign;
+          const py = getTerrainHeight(s.x, s.z, mapData);
+          promPts.push({ x: s.x, y: py, z: s.z, nx: enx, nz: enz });
+        }
+
+        const innerOff = coastalRoad.width * 0.5 - 0.1;
+        const outerOff = coastalRoad.width * 0.5 + 4.4;
+        promGeo = buildSeasidePromenadeGeometry(promPts, innerOff, outerOff);
+        disposables.push(promGeo);
+
+        // White-and-sky-blue Japanese vertical picket railing along outer ocean edge
+        const railOff = outerOff - 0.25;
+        const dummy = new THREE.Object3D();
+        for (let i = 0; i < promPts.length - 1; i++) {
+          const a = promPts[i];
+          const b = promPts[i + 1];
+          const ax = a.x + a.nx * railOff;
+          const az = a.z + a.nz * railOff;
+          const bx = b.x + b.nx * railOff;
+          const bz = b.z + b.nz * railOff;
+          const segLen = Math.hypot(bx - ax, bz - az);
+          const yaw = Math.atan2(bx - ax, bz - az);
+          const ay = a.y + 0.14;
+          const by = b.y + 0.14;
+          const slopePitch = Math.atan2(by - ay, Math.max(0.01, segLen));
+
+          // Vertical pickets every ~0.85m
+          const pCount = Math.max(1, Math.round(segLen / 0.85));
+          for (let k = 0; k < pCount; k++) {
+            const t = k / pCount;
+            dummy.position.set(
+              THREE.MathUtils.lerp(ax, bx, t),
+              THREE.MathUtils.lerp(ay, by, t) + 0.58,
+              THREE.MathUtils.lerp(az, bz, t)
+            );
+            dummy.rotation.set(0, yaw, 0);
+            dummy.scale.set(0.11, 1.16, 0.11);
+            dummy.updateMatrix();
+            postMatrices.push(dummy.matrix.clone());
+          }
+
+          // Top & bottom horizontal rails connecting segment cleanly
+          for (const rh of [0.22, 1.15]) {
+            dummy.position.set((ax + bx) * 0.5, (ay + by) * 0.5 + rh, (az + bz) * 0.5);
+            dummy.rotation.set(-slopePitch, yaw, 0);
+            dummy.scale.set(0.14, 0.11, segLen + 0.08);
+            dummy.updateMatrix();
+            barMatrices.push(dummy.matrix.clone());
+          }
+        }
+
+        // Hero romantic ocean-view bench/vending/lamp date spot centered at T-junction (Z ≈ -14)!
+        let best = promPts[0];
+        let bestD = Infinity;
+        for (const p of promPts) {
+          const d = Math.abs(p.z + 14);
+          if (d < bestD) {
+            bestD = d;
+            best = p;
+          }
+        }
+        spotPos = [
+          best.x + best.nx * (outerOff - 1.55),
+          best.y + 0.14,
+          best.z + best.nz * (outerOff - 1.55),
+        ];
+        spotRotY = Math.atan2(best.nx, best.nz);
+      }
+    }
+
+    const promMat = new THREE.MeshToonMaterial({
+      color: "#f7f3ed",
+      map: promTex,
+      gradientMap: toonRamp,
+      side: THREE.DoubleSide,
+    });
+    const railPostGeo = new THREE.BoxGeometry(1, 1, 1);
+    const railPostMat = new THREE.MeshToonMaterial({
+      color: "#eef6fc",
+      gradientMap: toonRamp,
+    });
+    const railBarMat = new THREE.MeshToonMaterial({
+      color: "#c8dff2",
+      gradientMap: toonRamp,
+    });
+    const awningMat = new THREE.MeshToonMaterial({
+      map: awningTex,
+      gradientMap: toonRamp,
+      side: THREE.DoubleSide,
+    });
+    // Add crisp ink outline edges to railing unit box
+    const railEdgeGeo = new THREE.EdgesGeometry(railPostGeo, 28);
+    disposables.push(promMat, railPostGeo, railPostMat, railBarMat, awningMat, railEdgeGeo);
+
+    // Clone vending machine & glowing streetlamp for the date-spot overlook
+    const vendingObj = gVending.scene.clone(true);
+    const lampObj = gLamp.scene.clone(true);
+    for (const grp of [vendingObj, lampObj]) {
+      grp.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = !IS_MOBILE_GPU;
+          o.receiveShadow = true;
+        }
+      });
+    }
 
     return {
-      slopeGeo,
-      approachGeo,
-      roadMat,
       houseObjects,
       houseBoxes,
       polePlacements,
       wireGeo,
       wireMat,
-      cardGeo,
+      crossCardGeo,
       bushMatPlain,
       bushMatFlower,
       bushCards,
       flowerBushCards,
+      signPos: [signX, signY, signZ] as [number, number, number],
+      signRotY,
+      promGeo,
+      promMat,
+      railPostGeo,
+      railPostMat,
+      railBarMat,
+      postMatrices,
+      barMatrices,
+      spotPos,
+      spotRotY,
+      awningMat,
+      vendingObj,
+      lampObj,
       winMats,
       disposables,
     };
-  }, [gTile.scene, gWood.scene, gTerra.scene, gPole.scene, mapData, terrainVersion]);
+  }, [gTile.scene, gWood.scene, gTerra.scene, gPole.scene, gVending.scene, gLamp.scene, mapData, terrainVersion]);
 
   useEffect(() => {
+    if (!built) return;
     winMatsRef.current = built.winMats;
     const unregBoxes = registerBoxObstacles("coastal_slope_houses", built.houseBoxes);
     return () => {
@@ -619,18 +821,8 @@ function CoastalSlopeTownInner() {
     };
   }, [built]);
 
-  // Register sloped road ribbons as real 4-wheel drivable surfaces!
   useLayoutEffect(() => {
-    const u1 = registerDrivableMesh(slopeRoadRef.current, "road");
-    const u2 = registerDrivableMesh(approachRoadRef.current, "road");
-    return () => {
-      u1();
-      u2();
-    };
-  }, [built]);
-
-  // Populate 2D painted bush InstancedMeshes (only 2 draw calls total!)
-  useLayoutEffect(() => {
+    if (!built) return;
     const fill = (mesh: THREE.InstancedMesh | null, cards: BushCardSpec[]) => {
       if (!mesh) return;
       const dummy = new THREE.Object3D();
@@ -639,7 +831,7 @@ function CoastalSlopeTownInner() {
         const c = cards[i];
         dummy.position.set(c.x, c.y, c.z);
         dummy.rotation.set(0, c.rotY, 0);
-        dummy.scale.set(c.sx, c.sy, 1);
+        dummy.scale.set(c.sx, c.sy, c.sx);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
         col.set(c.tint);
@@ -651,28 +843,52 @@ function CoastalSlopeTownInner() {
     };
     fill(bushInstRef.current, built.bushCards);
     fill(flowerBushInstRef.current, built.flowerBushCards);
+
+    if (railPostInstRef.current) {
+      for (let i = 0; i < built.postMatrices.length; i++) {
+        railPostInstRef.current.setMatrixAt(i, built.postMatrices[i]);
+      }
+      railPostInstRef.current.count = built.postMatrices.length;
+      railPostInstRef.current.instanceMatrix.needsUpdate = true;
+    }
+    if (railBarInstRef.current) {
+      for (let i = 0; i < built.barMatrices.length; i++) {
+        railBarInstRef.current.setMatrixAt(i, built.barMatrices[i]);
+      }
+      railBarInstRef.current.count = built.barMatrices.length;
+      railBarInstRef.current.instanceMatrix.needsUpdate = true;
+    }
   }, [built]);
 
   useFrame((_, delta) => {
     updateCoastalWindowGlow(winMatsRef.current, Math.min(delta, 0.05));
   });
 
+  if (!built) return null;
+
   return (
     <group name="Umihama_Coastal_Slope_Town">
-      {/* Main Kamakura-style downhill slope lane leading straight toward the turquoise ocean */}
-      <mesh
-        ref={slopeRoadRef}
-        geometry={built.slopeGeo}
-        material={built.roadMat}
-        receiveShadow
-      />
-      {/* Scenic ridge approach connecting SE Wind Turbine hill into top of Umihama Slope */}
-      <mesh
-        ref={approachRoadRef}
-        geometry={built.approachGeo}
-        material={built.roadMat}
-        receiveShadow
-      />
+      {/* Crisp wooden coastal entry signpost at top crest */}
+      <group position={built.signPos} rotation={[0, built.signRotY, 0]}>
+        <mesh position={[0, 1.5, 0]}>
+          <cylinderGeometry args={[0.09, 0.11, 3.0, 6]} />
+          <meshStandardMaterial color="#4a3222" roughness={0.92} />
+        </mesh>
+        <mesh position={[0, 2.75, 0]}>
+          <boxGeometry args={[3.4, 0.68, 0.12]} />
+          <meshStandardMaterial color="#f4f1ea" roughness={0.8} />
+        </mesh>
+        <Text
+          position={[0, 2.75, 0.08]}
+          fontSize={0.26}
+          fontWeight={800}
+          color="#1e3a5f"
+          anchorX="center"
+          anchorY="middle"
+        >
+          UMIHAMA SLOPE
+        </Text>
+      </group>
 
       {/* Tightly packed side-by-side Japanese coastal houses stepping downhill */}
       {built.houseObjects.map((h) => (
@@ -697,26 +913,98 @@ function CoastalSlopeTownInner() {
       ))}
       <lineSegments geometry={built.wireGeo} material={built.wireMat} />
 
-      {/* Ultra-lightweight 2D painted Ghibli bush & coastal hillside canopy cards (2 tris per card!) */}
+      {/* Crossed 2D painted Ghibli bush & coastal hillside canopy cards (4 tris per bush!) */}
       <instancedMesh
         ref={bushInstRef}
-        args={[built.cardGeo, built.bushMatPlain, Math.max(1, built.bushCards.length)]}
+        args={[built.crossCardGeo, built.bushMatPlain, Math.max(1, built.bushCards.length)]}
         receiveShadow
         frustumCulled={false}
       />
       <instancedMesh
         ref={flowerBushInstRef}
-        args={[built.cardGeo, built.bushMatFlower, Math.max(1, built.flowerBushCards.length)]}
+        args={[built.crossCardGeo, built.bushMatFlower, Math.max(1, built.flowerBushCards.length)]}
         receiveShadow
         frustumCulled={false}
       />
+
+      {/* Seaside concrete promenade + deep seawall dropping straight into turquoise ocean */}
+      {built.promGeo && (
+        <mesh geometry={built.promGeo} material={built.promMat} receiveShadow />
+      )}
+
+      {/* Classic Japanese white-and-sky-blue vertical picket ocean railing (2 InstancedMesh calls!) */}
+      {built.postMatrices.length > 0 && (
+        <instancedMesh
+          ref={railPostInstRef}
+          args={[built.railPostGeo, built.railPostMat, built.postMatrices.length]}
+          receiveShadow
+          frustumCulled={false}
+        />
+      )}
+      {built.barMatrices.length > 0 && (
+        <instancedMesh
+          ref={railBarInstRef}
+          args={[built.railPostGeo, built.railBarMat, built.barMatrices.length]}
+          receiveShadow
+          frustumCulled={false}
+        />
+      )}
+
+      {/* Cozy oceanfront date-spot right across from Umihama Slope T-junction! */}
+      <group position={built.spotPos} rotation={[0, built.spotRotY, 0]}>
+        {/* Wooden ocean-facing viewing bench */}
+        <group position={[0, 0, 0.25]}>
+          <mesh position={[0, 0.45, 0]} castShadow>
+            <boxGeometry args={[2.1, 0.09, 0.56]} />
+            <meshToonMaterial color="#a66c3f" />
+          </mesh>
+          <mesh position={[0, 0.78, -0.24]} rotation={[0.16, 0, 0]} castShadow>
+            <boxGeometry args={[2.1, 0.36, 0.07]} />
+            <meshToonMaterial color="#9c6238" />
+          </mesh>
+          <mesh position={[-0.85, 0.22, 0]}>
+            <boxGeometry args={[0.1, 0.44, 0.48]} />
+            <meshToonMaterial color="#3c4654" />
+          </mesh>
+          <mesh position={[0.85, 0.22, 0]}>
+            <boxGeometry args={[0.1, 0.44, 0.48]} />
+            <meshToonMaterial color="#3c4654" />
+          </mesh>
+        </group>
+
+        {/* Glowing Japanese drink vending machine + cute blue-white striped awning */}
+        <group position={[-2.9, 0, -0.25]} rotation={[0, 0.25, 0]}>
+          <primitive object={built.vendingObj} scale={0.95} />
+          <mesh position={[0, 2.08, 0.45]} rotation={[0.32, 0, 0]}>
+            <boxGeometry args={[1.5, 0.08, 0.95]} />
+            <primitive object={built.awningMat} attach="material" />
+          </mesh>
+        </group>
+
+        {/* Cozy streetlamp beside the bench */}
+        <group position={[-1.65, 0, 0.5]}>
+          <primitive object={built.lampObj} scale={0.92} />
+        </group>
+
+        {/* Cute flower planter pot next to vending spot */}
+        <group position={[-1.95, 0, -0.2]}>
+          <mesh position={[0, 0.22, 0]}>
+            <cylinderGeometry args={[0.28, 0.22, 0.44, 10]} />
+            <meshToonMaterial color="#f2dfc4" />
+          </mesh>
+          <mesh position={[0, 0.54, 0]}>
+            <sphereGeometry args={[0.34, 8, 6]} />
+            <meshToonMaterial color="#60b545" />
+          </mesh>
+        </group>
+      </group>
     </group>
   );
 }
 
 /**
- * Umihama Coastal Slope Town — Kamakura/Ghibli inspired downhill seaside street perched
- * beside the SE Wind Turbine ridge, descending straight toward the turquoise ocean bay.
+ * Umihama Coastal Slope Town — Kamakura/Ghibli inspired downhill seaside street aligned
+ * strictly onto the official `umihama-slope` road spline from forestMapData.json.
  */
 export default function CoastalSlopeTown() {
   return (
@@ -732,3 +1020,5 @@ useGLTF.preload(HOUSE_TILE_PATH, true);
 useGLTF.preload(HOUSE_WOOD_PATH, true);
 useGLTF.preload(HOUSE_TERRA_PATH, true);
 useGLTF.preload(POLE_PATH, true);
+useGLTF.preload(VENDING_PATH, true);
+useGLTF.preload(LAMP_PATH, true);
